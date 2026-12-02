@@ -2,7 +2,7 @@
   <img src="MeowLauncher.WinUI/Assets/Icons/png/AppIcon_256.png" alt="MeowLauncher Logo" width="96" />
 
   <h1>MeowLauncher</h1>
-  <p>让 Minecraft 像 Windows 原生应用一样自然。</p>
+  <p>让 Minecraft 的管理像 Windows 原生应用一样。</p>
   <p>
     简体中文 · <a href="README_EN.md">English</a>
   </p>
