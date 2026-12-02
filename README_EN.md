@@ -9,7 +9,8 @@
   <p>
     <a href="https://github.com/ETC233233/MeowLauncher/releases">Download</a> ·
     <a href="https://status.ml.sadcgame.top">Meow Status</a> ·
-    <a href="https://github.com/ETC233233/MeowLauncher/issues">Feedback</a>
+    <a href="https://github.com/ETC233233/MeowLauncher/issues">Feedback</a> ·
+    <a href="#community">QQ Group</a>
   </p>
   <p>WinUI 3 · .NET 8 · Windows x64 · GPL-3.0</p>
 </div>
@@ -117,6 +118,12 @@ See [tools/README.md](tools/README.md) for details. Internal packaging, screensh
 MeowLauncher was never a formal product plan. It started as a joke between the author and friends in a group chat while teasing 大肥鱼. About two weeks of AI-assisted iteration later, it became a real project. :P
 
 That experimental spirit is still part of MeowLauncher.
+
+<a id="community"></a>
+
+## Community
+
+Join the MeowLauncher QQ group (**492968900**) for discussion, preview testing and feedback. Search for the group number in QQ to join.
 
 ## Feedback and contributions
 
