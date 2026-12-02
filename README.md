@@ -9,7 +9,8 @@
   <p>
     <a href="https://github.com/ETC233233/MeowLauncher/releases">下载体验</a> ·
     <a href="https://status.ml.sadcgame.top">服务状态</a> ·
-    <a href="https://github.com/ETC233233/MeowLauncher/issues">问题反馈</a>
+    <a href="https://github.com/ETC233233/MeowLauncher/issues">问题反馈</a> ·
+    <a href="#community">QQ 交流群</a>
   </p>
   <p>WinUI 3 · .NET 8 · Windows x64 · GPL-3.0</p>
 </div>
@@ -123,6 +124,12 @@ MeowLauncher 最初并不是一个正式的企划项目，只是作者和群友�
 *这你扯不扯.jpg*
 
 直到现在，我们也希望保留这种愿意尝试、不断打磨的开发乐趣。
+
+<a id="community"></a>
+
+## 交流群
+
+欢迎加入 MeowLauncher QQ 交流群：**492968900**，一起交流使用体验、参与测试并反馈问题。在 QQ 中搜索群号即可申请加入。
 
 ## 反馈与贡献
 
