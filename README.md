@@ -1,81 +1,147 @@
-# MeowLauncher
+<div align="center">
+  <img src="MeowLauncher.WinUI/Assets/Icons/png/AppIcon_256.png" alt="MeowLauncher Logo" width="96" />
 
-Hi！这里是 **MeowLauncher** 启动器源码仓库，我们致力于使用 Windows 原生的 Fluent Design 设计语言还原你最喜爱的启动器，让 Minecraft 像系统原生一样融入 Windows 。<br>
+  <h1>MeowLauncher</h1>
+  <p>让 Minecraft 像 Windows 原生应用一样自然。</p>
+  <p>
+    简体中文 · <a href="README_EN.md">English</a>
+  </p>
+  <p>
+    <a href="https://github.com/ETC233233/MeowLauncher/releases">下载体验</a> ·
+    <a href="https://status.ml.sadcgame.top">服务状态</a> ·
+    <a href="https://github.com/ETC233233/MeowLauncher/issues">问题反馈</a>
+  </p>
+  <p>WinUI 3 · .NET 8 · Windows x64 · GPL-3.0</p>
+</div>
 
-![首页](assets/readme/home.png)
+![MeowLauncher 首页](assets/readme/home.png)
 
-> 非官方项目，与 Mojang、Microsoft 无隶属关系。Minecraft 是 Mojang AB 的商标。
+> **开发预览阶段：** MeowLauncher 仍在持续迭代，目前公开发布的均为预览测试版本。联机功能暂处于开发者测试阶段，尚未对外开放。
 
-## 从何而来
+## 关于 MeowLauncher
 
-MeowLauncher 本身并非一个企划项目，只是作者与群友在群里戏弄大肥鱼时萌生的一个想法，作者利用其他ai辅助持续迭代半个月后便有了此项目 :P
-<br>
-*这你扯不扯.jpg*
-<br>
+MeowLauncher 是一款面向 Windows 的开源 Minecraft: Java Edition 启动器。
 
-## 功能介绍
+我们希望借助 Windows 原生的 Fluent Design 设计语言，将 Minecraft 自然地融入 Windows：既有熟悉的系统交互与细腻的视觉体验，也有实用的实例管理、下载和资源工具。
 
-### ☑️ 基础功能
+## 特色功能
 
-版本管理、实例配置、版本目录、资下载等等很普遍的启动器必备功能。
-<br>
+- **Windows 原生体验** — 基于 WinUI 3 与 Fluent Design，支持深浅主题、个性化壁纸、可自定义组件板及玩家皮肤立绘。
+- **游戏实例管理** — 游戏版本安装、独立实例配置、多游戏目录管理与快速切换。
+- **自适应下载系统** — 并发下载、动态选源、文件完整性校验、失败重试与备用源回退，并提供自建主备 Assets CDN。实际下载性能取决于网络环境与安装任务。
+- **Mod 与整合包** — 集成 Modrinth、CurseForge 资源检索与下载，支持 Fabric、Forge、NeoForge、Quilt 等加载器。
+- **Minecraft 玩家系统** — Microsoft 正版账户登录、皮肤与披风管理，并接入 Minecraft 官方玩家与好友系统。
+- **无需额外第三方账号的联机**（开发者测试）— 基于 Minecraft 正版身份验证，实现房间、好友邀请等功能，结合 Cloudflare Workers、自建中继及 EasyTier 提供联机能力。
+- **更新与任务管理** — 更新检查、通知与公告、下载任务进度，以及便携版更新回滚机制。
 
-### 💡 特色功能
+![MeowLauncher 获取页面](assets/readme/get.png)
 
-1. 超强的下载管理系统：经过长时间运行测试后特调的下载系统，符合国内宝宝体质。相比同类型启动器，下载安装新实例速度达**10%以上**，含有加载器的复杂安装场景下最多可提升**50%以上**。
-2. 首发连接**Mojang玩家系统**：与26.2快照引入的好友管理系统进行充分接入，实现了启动器的基础玩家系统。
-3. **免第三方登录**的联机功能：在官方玩家系统的基础上，通过利用游戏中的聊天签名证书实现了无需任何第三方平台的安全鉴权系统，并通过Cloudflare Worker、自建中转服务器与 Easytier 工具实现了安全稳定的正版玩家联机平台。
+*以上为仓库已有的真实界面截图，最新开发版本的界面可能有所变化。*
 
-> *联机功能仍处于开发者测试中，暂不对外开放。
+## 下载与安装
 
+前往 [GitHub Releases](https://github.com/ETC233233/MeowLauncher/releases) 获取预览测试版本。
 
-![获取](assets/readme/get.png)
+| 分发形式 | 使用方式 |
+| --- | --- |
+| 安装版 `MeowLauncher-Setup-…-Beta.exe` | 运行安装程序，按照提示完成安装。 |
+| 便携版 `MeowLauncher-…-win-x64-portable.zip` | 完整解压至有写入权限的目录，再运行 `MeowLauncher.WinUI.exe`。 |
 
-## 系统要求
+### 系统要求
 
-受.NET 8.0与WinUI 3的显示，仅支持**Windows 10 1703及以上**的版本。
+- Windows 10 1809（Build 17763）及以上，或 Windows 11；x64 架构。
+- .NET 8 Desktop Runtime（x64）。
+- Windows App Runtime 1.8。
+- Microsoft Edge WebView2 Runtime（用于首次使用引导和 3D 皮肤渲染）。
 
-## 开始用
+安装程序会检测并安装所需运行环境；便携版用户可能需要手动补齐缺失的运行时。预览便携包包含后端所需的 Python。
 
-以下Readme内容待补充，项目仍在持续开发中。
-欢迎各位提交issue，或者提出更多有价值的想法:D
+由于项目仍处于测试阶段，建议在体验新版本前备份重要存档及实例数据。
 
+## 服务状态
 
-## 常见问题
+我们通过 [Meow Status](https://status.ml.sadcgame.top) 公开监控 MeowLauncher 核心服务、联机接口、下载加速以及部分第三方依赖的可用性。
 
-需要 Windows 10 1809 或更新版本、.NET 8 SDK，以及 Windows App Runtime 1.8。首次使用新手引导还需要 WebView2 Runtime。
+监控结果反映相应探测接口的状态，不代表相关业务的全部功能均正常。
 
-联机模块源码独立维护；首次构建前放到项目期望的位置：
+## 开发路线
 
-```powershell
-git clone https://github.com/ETC233233/meow-room-module.git _export/meow-room-module
-Get-Process MeowLauncher.WinUI -ErrorAction SilentlyContinue | Stop-Process -Force
-dotnet build MeowLauncher.WinUI/MeowLauncher.WinUI.csproj -c Debug -p:Platform=x64 -t:Rebuild
-```
+| 方向 | 当前状态 |
+| --- | --- |
+| 原生启动器、实例管理与资源下载 | 已提供预览版本 |
+| 下载性能、界面细节与更新稳定性 | 持续优化 |
+| Minecraft 官方玩家系统接入 | 开发与测试中 |
+| 联机房间、邀请及中继连接 | 开发者测试，暂不公开 |
+| Meow Doctor：游戏故障诊断与 Mod 依赖检查 | 规划中 |
 
-后端需要 Python；便携测试包包含内嵌 Python。运行源码时可通过 `MEOW_PYTHON` 指定解释器。联机组件仍按需下载，默认不会开启。
+路线图代表项目的发展方向，并非具体发布时间承诺。
 
-Debug 预览为 Review 开发构建，不是正式版。后端自检命令（唯一随源码发布的检查脚本）：
+## 技术架构
 
-```powershell
-python tools/selfcheck_backend.py 26.3
-```
-
-启动协议、整合包与取消任务的回归脚本是本机开发用的，写死本机路径与验收入口，不随仓库发布。
+| 模块 | 职责 |
+| --- | --- |
+| [MeowLauncher.WinUI](MeowLauncher.WinUI/) | C# / .NET 8 / WinUI 3 原生前端，包含页面、服务、控件及主题资源 |
+| [ml2](ml2/) | Python 后端，负责游戏安装、下载、账户、加载器与启动逻辑 |
+| [MeowLauncher.Updater](MeowLauncher.Updater/) | 便携版独立更新程序 |
+| [meow-room-module](https://github.com/ETC233233/meow-room-module) | 独立维护、按需分发的联机模块 |
+| [tools](tools/) | 公开的后端及下载器自检工具 |
 
 ## 从源码构建
 
-<!-- 待你写 -->
+准备 Windows x64 开发环境、.NET 8 SDK、Git、Python 3 和 Windows App Runtime 1.8。推荐安装 Visual Studio 2022 及 Windows 应用开发工具。
+
+在 PowerShell 中执行：
+
+```powershell
+git clone --recurse-submodules https://github.com/ETC233233/MeowLauncher.git
+cd MeowLauncher
+git submodule update --init --recursive
+dotnet build MeowLauncher.WinUI/MeowLauncher.WinUI.csproj -c Debug -p:Platform=x64
+```
+
+构建输出目录为 `MeowLauncher.WinUI/bin/x64/Debug/net8.0-windows10.0.19041.0/win-x64/`。重新构建前请关闭正在运行的启动器，以免输出文件被占用。
+
+源码运行时需要本机 Python，必要时可通过 `MEOW_PYTHON` 环境变量指定解释器路径。
+
+联机模块通过 Git 子模块引入。若需要使用自己的云端签名配置服务，可参考 [online.props.example](MeowLauncher.WinUI/online.props.example)。未配置该入口时仍可编译，但无法下载云端联机组件。
+
+Debug 默认使用 Review 开发通道，版本及通道定义见 [version.props](version.props)。
+
+### 开发自检
+
+```powershell
+python tools/selfcheck_backend.py 26.3
+python tools/dl_selftest.py
+```
+
+更多说明见 [tools/README.md](tools/README.md)。内部打包、截图和发版脚本未随公开仓库分发。
+
+## 从何而来
+
+MeowLauncher 最初并不是一个正式的企划项目，只是作者和群友在群里戏弄大肥鱼时萌生的一个想法。经过大约半个月的 AI 辅助迭代，这个玩笑逐渐变成了一个真正的启动器。:P
+
+*这你扯不扯.jpg*
+
+直到现在，我们也希望保留这种愿意尝试、不断打磨的开发乐趣。
+
+## 反馈与贡献
+
+欢迎提交 Issue、功能建议或 Pull Request。
+
+反馈问题时，建议附上启动器构建版本、Windows 版本、复现步骤及相关日志。提交前请移除访问令牌、个人信息及其他敏感内容。
+
+[提交 Issue](https://github.com/ETC233233/MeowLauncher/issues) · [浏览源码](https://github.com/ETC233233/MeowLauncher)
 
 ## 致谢
 
-BMCLAPI 提供 Minecraft 与 Mod 加载器的部分下载服务<br>
-MCIM 镜像站提供 Mods 检索加速服务<br>
-EasyTier 提供基础联机工具服务<br>
-以及每一位参与本项目测试和反馈的小伙伴们
+- [BMCLAPI](https://bmclapidoc.bangbang93.com/) — Minecraft 与 Mod 加载器的下载镜像服务。
+- [MCIM](https://www.mcimirror.top/) — Mod 资源检索加速服务。
+- [EasyTier](https://github.com/EasyTier/EasyTier) — 联机网络工具。
+- [skinview3d](https://github.com/bs-community/skinview3d) — Minecraft 皮肤三维渲染。
+- 每一位参与测试、提出建议并反馈问题的小伙伴。
 
 ## 许可证
 
-[GPL-3.0](LICENSE)。第三方组件的许可证与声明见发布包里的 `Licenses\`（源码在 `MeowLauncher.WinUI/Licenses/`）。
-<br>
-联机模块 [meow-room-module](https://github.com/ETC233233/meow-room-module) 单独以 MIT 发布。
+MeowLauncher 采用 [GPL-3.0](LICENSE) 许可证。独立联机模块 [meow-room-module](https://github.com/ETC233233/meow-room-module) 采用 MIT 许可证。第三方组件许可与声明见 [MeowLauncher.WinUI/Licenses](MeowLauncher.WinUI/Licenses/)。
+
+MeowLauncher 是非官方项目，与 Mojang、Microsoft 无隶属关系。Minecraft 是 Mojang AB 的商标。
