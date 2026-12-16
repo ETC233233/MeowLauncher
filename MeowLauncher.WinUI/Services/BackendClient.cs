@@ -1892,6 +1892,8 @@ public sealed partial class BackendClient
         else
             psi.Environment.Remove("MEOW_SHARE_LAUNCHER_PRESENCE");
         psi.Environment["MEOW_HTTP_USER_AGENT"] = McimClient.UserAgent;
+        // GitHub 文件镜像只改下载地址，HTTP(S) 代理仍由 NetworkProxy 控制。
+        psi.Environment["MEOW_GITHUB_MIRROR"] = UrlAccel.BackendMirror;
         psi.Environment["MEOW_MCIM_ORDER"] = McimClient.PreferOfficial ? "official" : "mirror";
         psi.Environment["MEOW_CF_SOURCE"] = (App.MainWindow?.Preferences.CurseForgeSource ?? 0) switch
         { 1 => "cfmi", 2 => "official", _ => "mcim" };

@@ -78,4 +78,9 @@ Check(UpdateLogic.ParseGitHubReleases("[{\"tag_name\":\"v1.0.1\",\"html_url\":\"
 Check(UrlAccel.Apply("https://api.github.com/repos/o/r/releases") == "https://api.github.com/repos/o/r/releases", "GitHub API never wrapped in ghproxy");
 Check(UrlAccel.Apply("https://github.com/o/r/releases/download/v1/p.zip").StartsWith(UrlAccel.DefaultHost), "release file acceleration retained");
 Check(UrlAccel.Apply("https://evil.example/github.com/p.zip") == "https://evil.example/github.com/p.zip", "lookalike host not accelerated");
+Check(UrlAccel.BackendMirror == UrlAccel.DefaultHost, "Horizon receives the default GitHub mirror");
+UrlAccel.Host = "mirror.example/path";
+Check(UrlAccel.BackendMirror == "https://mirror.example/path/", "Horizon receives the custom mirror prefix");
+UrlAccel.Enabled = false;
+Check(UrlAccel.BackendMirror == "", "disabled GitHub acceleration clears inherited mirror");
 Console.WriteLine($"ALL PASS ({passed}); retained evidence: {root}");

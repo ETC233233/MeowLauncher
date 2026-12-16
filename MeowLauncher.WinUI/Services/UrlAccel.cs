@@ -12,6 +12,9 @@ namespace MeowLauncher.WinUI.Services
 
         public static string Host { get; set; } = DefaultHost;
 
+        // 关闭时也必须覆盖子进程继承的旧值。
+        public static string BackendMirror => Enabled ? Normalize(Host) : "";
+
         /// <summary>规范化镜像前缀：补协议、补结尾斜杠；空串表示不加速。</summary>
         public static string Normalize(string? host)
         {
