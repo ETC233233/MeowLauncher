@@ -9,12 +9,15 @@ using MeowLauncher.WinUI.Models;
 namespace MeowLauncher.WinUI.Services;
 
 /// <summary>
-/// 跟踪「我启动的实例」什么时候退出：退出时把任务标成已完成、把启动器从任务栏还原，
-/// 并在任务与通知里留一条。启动后是否最小化由 AppPreferences.AfterLaunch 决定。
+/// 退出后收尾任务并按启动设置还原窗口。正常结束只留任务记录，异常退出才提醒。
 /// </summary>
 public static class LaunchWatcher
 {
-    private sealed record Tracked(string Version, TaskEntry Task, int Pid, DateTime StartedAt, string Root);
+    private sealed record Tracked(string Version, TaskEntry Task, DateTime StartedAt, string Root)
+    {
+        public int Pid { get; set; }
+        public bool StopRequested { get; set; }
+    }
 
     private static readonly List<Tracked> Items = new();
     private static bool _hooked;
@@ -37,12 +40,11 @@ public static class LaunchWatcher
         lock (Items)
         {
             Items.RemoveAll(t => string.Equals(t.Version, version, StringComparison.OrdinalIgnoreCase) && string.Equals(t.Root, root, StringComparison.OrdinalIgnoreCase));
-            Items.Add(new Tracked(version, task, pid, startedAt, root));
+            Items.Add(new Tracked(version, task, startedAt, root) { Pid = pid });
         }
         Hook();
         if (pid > 0)
         {
-            MarkSeen(task);
             WatchProcess(version, task, pid, startedAt, root);
         }
         else
@@ -51,13 +53,42 @@ public static class LaunchWatcher
         }
     }
 
-    /// <summary>已经确认出现在运行台账里的任务；轮询兜底只对这些任务判「已退出」，避免台账还没刷新就误收尾。</summary>
-    private static readonly HashSet<TaskEntry> Seen = new();
-
-    private static void MarkSeen(TaskEntry task)
+    /// <summary>主动结束会产生非零退出码。进程退出事件可能先于后端返回，需提前标记本次游戏。</summary>
+    public static async Task<BackendResult> StopAsync(int pid, string version, string root = "")
     {
-        lock (Items) Seen.Add(task);
+        Tracked[] targets;
+        lock (Items)
+        {
+            targets = Items.Where(t => pid > 0
+                ? t.Pid == pid || (t.Pid <= 0 && GameSessions.Find(t.Version, t.Root)?.Pid == pid)
+                : string.Equals(t.Version, version, StringComparison.OrdinalIgnoreCase)
+                  && (root.Length == 0 || SameRoot(t.Root, root))).ToArray();
+            foreach (var item in targets) item.StopRequested = true;
+        }
+        var stopped = false;
+        try
+        {
+            var result = await App.Backend.StopGameAsync(pid, version, root);
+            stopped = result.Ok;
+            return result;
+        }
+        finally
+        {
+            if (!stopped)
+            {
+                lock (Items)
+                {
+                    foreach (var item in targets) item.StopRequested = false;
+                }
+            }
+        }
     }
+
+    private static bool SameRoot(string a, string b) =>
+        a.Length > 0 && b.Length > 0 && string.Equals(
+            Path.GetFullPath(a).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+            Path.GetFullPath(b).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+            StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// 启动返回时 java 往往还没进运行台账（台账 4 秒刷新一次）：每秒主动刷新找 pid，找到就盯句柄；
@@ -75,7 +106,12 @@ public static class LaunchWatcher
             var game = GameSessions.Find(version, root);
             if (game is not null && game.Pid > 0)
             {
-                MarkSeen(task);
+                lock (Items)
+                {
+                    var trackedGame = Items.FirstOrDefault(t => ReferenceEquals(t.Task, task));
+                    if (trackedGame is null) return;
+                    trackedGame.Pid = game.Pid;
+                }
                 WatchProcess(version, task, game.Pid, startedAt, root);
                 return;
             }
@@ -94,7 +130,6 @@ public static class LaunchWatcher
         try
         {
             var proc = Process.GetProcessById(pid);
-            proc.EnableRaisingEvents = true;
             proc.Exited += (_, _) =>
             {
                 int? code = null;
@@ -102,6 +137,7 @@ public static class LaunchWatcher
                 code ??= TryGetExitCode(pid);
                 Finish(version, task, code, startedAt, root);
             };
+            proc.EnableRaisingEvents = true;
         }
         catch
         {
@@ -138,29 +174,24 @@ public static class LaunchWatcher
 
     private static void Finish(string version, TaskEntry task, int? exitCode, DateTime startedAt, string root)
     {
+        bool requested;
         lock (Items)
         {
-            if (Items.RemoveAll(t => ReferenceEquals(t.Task, task)) == 0) return;
-            Seen.Remove(task);
+            var index = Items.FindIndex(t => ReferenceEquals(t.Task, task));
+            if (index < 0) return;
+            requested = Items[index].StopRequested;
+            Items.RemoveAt(index);
         }
 
-        // 失败判定：①出现新的崩溃报告；②启动后很短时间内就退出且退出码非 0 / 未知
-        //（JVM 参数非法、缺依赖等「秒退」，不会产生 crash-reports）。
-        // 玩了一阵后用户关窗得到非 0 码不算失败。
+        // 轮询拿不到退出码，不能仅凭运行时间短就断定崩溃。
         var crashed = HasCrashReport(version, startedAt, root);
-        var elapsed = DateTime.Now - startedAt;
-        var quickFail = elapsed < TimeSpan.FromSeconds(30) && (exitCode is null || exitCode != 0);
-        var detail = exitCode is null
-            ? "游戏已退出（退出码未知）"
-            : $"游戏已退出（代码 {exitCode}）";
-        if (!crashed && quickFail)
-            detail = (exitCode is null ? "游戏启动后立即退出（退出码未知）" : $"游戏启动后立即退出（代码 {exitCode}）") + "，请查看日志";
-
         App.MainWindow?.DispatcherQueue.TryEnqueue(() =>
         {
-            if (crashed) TaskCenter.Fail(task, detail + "，检测到崩溃报告");
-            else if (quickFail) TaskCenter.Fail(task, detail);
-            else TaskCenter.Complete(task, detail);
+            if (crashed) TaskCenter.Fail(task, "游戏异常退出，检测到崩溃报告。" +
+                (exitCode.HasValue ? $"\n退出码 {exitCode}" : ""));
+            else if (!requested && exitCode is int code && code != 0)
+                TaskCenter.Fail(task, $"游戏异常退出（退出码 {code}），请查看日志。");
+            else TaskCenter.Complete(task, "游戏已结束", silent: true);
             App.MainWindow?.RestoreFromGame();
         });
     }
@@ -224,10 +255,16 @@ public static class LaunchWatcher
 
     private static IEnumerable<string> CandidateRoots(string? rootHint)
     {
+        // 已知本次游戏目录时，不把其他目录的崩溃报告归给它。
+        if (!string.IsNullOrWhiteSpace(rootHint))
+        {
+            yield return GameDirectoryResolver.Normalize(rootHint);
+            yield break;
+        }
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         string? home = null;
         try { home = AppPreferencesStore.Load().HomeSelectedRoot; } catch { }
-        foreach (var raw in new[] { rootHint, home, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), ".minecraft") })
+        foreach (var raw in new[] { home, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), ".minecraft") })
         {
             if (string.IsNullOrWhiteSpace(raw)) continue;
             var norm = Services.GameDirectoryResolver.Normalize(raw);
@@ -248,11 +285,10 @@ public static class LaunchWatcher
         lock (Items)
         {
             if (Items.Count == 0) return;
-            exited = Items.Where(t => Seen.Contains(t.Task) && !GameSessions.IsRunning(t.Version, t.Root)).ToList();
+            exited = Items.Where(t => t.Pid > 0 && !GameSessions.IsRunning(t.Version, t.Root)).ToList();
         }
 
         if (exited.Count == 0) return;
-        // 轮询兜底也走 Finish：崩溃报告照旧检查，文案统一「游戏已退出」。
         foreach (var t in exited) Finish(t.Version, t.Task, null, t.StartedAt, t.Root);
     }
 }

@@ -1,5 +1,8 @@
 """Forge / NeoForge 安装（调用官方 installer 的 --installClient 模式）。
 
+旧版 Forge 安装器（如 1.10）的 jar 没有 --installClient 选项，由本模块读取它自带的
+install_profile.json，按旧格式直接写出客户端版本和依赖库。
+
 用法：
     list_forge(mc_version) -> [版本号...]
     install_forge(mc_dir, mc_version, loader_version=None, on_log=print) -> 生成的版本 id
@@ -10,11 +13,16 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
+import time
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from http.client import HTTPException
 from pathlib import Path
 
 import ml2.core as core
@@ -192,6 +200,118 @@ def _run_installer_once(jar: Path, mc_dir: Path, java_exe: str, on_log, mirror: 
     return proc.wait()
 
 
+def _read_legacy_install_profile(jar: Path) -> dict | None:
+    """旧版 Forge 安装器（例如 1.10）的 install_profile.json 是 install + versionInfo 两段式。
+
+    新版安装器（带 spec / processors）支持 --installClient；旧版安装器只接受
+    installServer/extract/help/offline，传入 --installClient 会直接报 UnrecognizedOptionException。
+    """
+    try:
+        with zipfile.ZipFile(jar) as z:
+            if "install_profile.json" not in z.namelist():
+                return None
+            data = json.loads(z.read("install_profile.json").decode("utf-8", "replace"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    legacy_install = data.get("install")
+    version_info = data.get("versionInfo")
+    if (isinstance(legacy_install, dict) and isinstance(version_info, dict)
+            and isinstance(version_info.get("libraries"), list)):
+        return data
+    return None
+
+
+def _legacy_library_urls(lib: dict, rel: str) -> list[str]:
+    """旧版 versionInfo 的库常常只写 name、不写 url；按它当年的几个仓库依次尝试。"""
+    bases: list[str] = []
+    explicit = str(lib.get("url") or "").rstrip("/")
+    if explicit:
+        bases.append(explicit)
+    for base in ("https://libraries.minecraft.net", "https://maven.minecraftforge.net"):
+        if base not in bases:
+            bases.append(base)
+    return [base + "/" + rel for base in bases]
+
+
+def _install_legacy_forge(profile: dict, jar: Path, mc_dir: Path, on_log) -> str:
+    """无头安装旧版 Forge：写 versions/<id>/<id>.json、放通用 jar、补齐它声明的依赖库。"""
+    log = on_log or (lambda s: None)
+    info = profile.get("versionInfo") or {}
+    install = profile.get("install") or {}
+    vid = str(install.get("target") or info.get("id") or "").strip()
+    if not vid:
+        raise RuntimeError("旧版 Forge 安装器缺少版本 id")
+    log("[安装] 检测到旧版 Forge 安装器（不带 --installClient），按安装清单直接安装…")
+
+    vdir = mc_dir / "versions" / vid
+    vdir.mkdir(parents=True, exist_ok=True)
+    version = dict(info)
+    version["id"] = vid
+    (vdir / f"{vid}.json").write_text(json.dumps(version, indent=2, ensure_ascii=False), encoding="utf-8")
+    log(f"[安装] Forge 版本 JSON 已写入：{vid}")
+
+    with zipfile.ZipFile(jar) as z:
+        names = z.namelist()
+        file_path = str(install.get("filePath") or "")
+        if not file_path or file_path not in names:
+            jars = [n for n in names if n.endswith("-universal.jar") and "/" not in n]
+            file_path = jars[0] if jars else ""
+        if not file_path:
+            raise RuntimeError("旧版 Forge 安装器里找不到通用 jar")
+        maven_name = str(install.get("path") or "")
+        if not maven_name and info.get("libraries"):
+            maven_name = str((info["libraries"][0] or {}).get("name") or "")
+        rel = net.maven_rel_path(maven_name)
+        if not rel:
+            raise RuntimeError("旧版 Forge 安装器缺少库坐标")
+        dest = mc_dir / "libraries" / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dest.with_name(dest.name + ".meow-tmp")
+        with z.open(file_path) as src, tmp.open("wb") as out:
+            shutil.copyfileobj(src, out)
+        os.replace(tmp, dest)
+        log(f"[安装] Forge 通用 jar 已就位：{rel}")
+
+        jobs: list[tuple[str, Path, list[str]]] = []
+        for lib in info.get("libraries") or []:
+            if not isinstance(lib, dict):
+                continue
+            lrel = net.maven_rel_path(str(lib.get("name") or ""))
+            if not lrel or lrel == rel:
+                continue
+            ldest = mc_dir / "libraries" / lrel
+            if ldest.is_file() and ldest.stat().st_size > 0:
+                continue
+            jobs.append((lrel, ldest, _legacy_library_urls(lib, lrel)))
+
+    if jobs:
+        log(f"[安装] 需要补 {len(jobs)} 个旧版 Forge 依赖库…")
+        failed: list[str] = []
+
+        def fetch(job: tuple[str, Path, list[str]]) -> None:
+            lrel, ldest, urls = job
+            error = ""
+            for url in urls:
+                try:
+                    ldest.parent.mkdir(parents=True, exist_ok=True)
+                    net._download(url, ldest)
+                    if ldest.is_file() and ldest.stat().st_size > 0:
+                        log(f"[安装] 旧版 Forge 库已就位：{ldest.name}")
+                        return
+                except Exception as exc:  # noqa: BLE001
+                    error = str(exc)
+            failed.append(f"{lrel}（{error[-120:]}）")
+
+        with ThreadPoolExecutor(max_workers=min(8, len(jobs))) as pool:
+            list(pool.map(fetch, jobs))
+        if failed:
+            raise RuntimeError("旧版 Forge 依赖库下载失败：" + "；".join(failed[:4]))
+    log(f"[完成] Forge 已安装：{vid}")
+    return vid
+
+
 def _versions_dir(mc_dir: Path) -> Path:
     return mc_dir / "versions"
 
@@ -212,41 +332,116 @@ def _java_for_installer(mc_version: str, on_log) -> str:
     return javalib.ensure_java(17, on_log=on_log)
 
 
-def list_forge(mc_version: str) -> list[str]:
-    if net._mirror_base() == net.BMCLAPI:
-        # BMCLAPI 按 Minecraft 版本返回 Forge 构建，无需下载整个 Maven 版本表。
-        # https://bmclapidoc.bangbang93.com/
-        try:
-            encoded = urllib.parse.quote(mc_version, safe="")
-            builds = net._get_raw(f"{net.BMCLAPI}/forge/minecraft/{encoded}", timeout=6)
-            if isinstance(builds, list):
-                versions = set()
-                for build in builds:
-                    if not isinstance(build, dict) or build.get("mcversion") != mc_version:
-                        continue
-                    version = str(build.get("version") or "")
-                    branch = str(build.get("branch") or "")
-                    if branch and not version.endswith("-" + branch):
-                        version += "-" + branch
-                    if re.fullmatch(r"[0-9][a-zA-Z0-9.+_-]*", version):
-                        versions.add(version)
-                if versions:
-                    return sorted(versions, key=lambda value: (_vkey(value), value), reverse=True)
-        except (OSError, ValueError):
-            pass
+_FORGE_TTL = 300
+_FORGE_VERSION = re.compile(r"[0-9][a-zA-Z0-9.+_-]*")
+
+
+def _forge_snapshot(path: Path) -> dict:
     try:
-        root = ET.fromstring(_get(FORGE_META))
-        out = []
-        for v in root.iter("version"):
-            text = (v.text or "").strip()
-            if text.startswith(f"{mc_version}-"):
-                out.append(text[len(mc_version) + 1:])
-        # Forge 的 meta XML 是归档顺序，不能直接当版本序用：去重后按分段数值降序（新→旧）
-        uniq = list(dict.fromkeys(x for x in out if x))
-        uniq.sort(key=_vkey, reverse=True)
-        return uniq
-    except Exception:
-        return []
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if (isinstance(data, dict) and isinstance(data.get("fetched"), (int, float))
+                and isinstance(data.get("updated"), str) and isinstance(data.get("promos"), dict)
+                and isinstance(data.get("builds"), list) and data["builds"]
+                and all(isinstance(v, str) for v in data["builds"])):
+            return data
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def _forge_official(path: Path, previous: dict) -> dict:
+    # Maven 的完整索引同时回答「是否支持」和「有哪些构建」。所有游戏版本共用一份。
+    started = time.time()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        promo_request = pool.submit(net._get_raw, FORGE_PROMOS, timeout=5)
+        root = ET.fromstring(_get(FORGE_META, timeout=8))
+        if root.findtext("groupId") != "net.minecraftforge" or root.findtext("artifactId") != "forge":
+            raise ValueError("Forge 清单标识不符")
+        builds = [(node.text or "").strip() for node in root.findall("versioning/versions/version")]
+        if not builds or not all("-" in v and _FORGE_VERSION.fullmatch(v) for v in builds):
+            raise ValueError("Forge 清单不完整")
+        promos = previous.get("promos", {})
+        try:
+            result = promo_request.result()
+            if isinstance(result, dict) and isinstance(result.get("promos"), dict):
+                promos = result["promos"]
+        except (OSError, ValueError, HTTPException):
+            pass  # 推荐标记不影响构建可用性
+    updated = root.findtext("versioning/lastUpdated") or ""
+    current = _forge_snapshot(path) or previous
+    if updated < current.get("updated", ""):
+        raise ValueError("Forge 清单早于本地记录")
+    if started < current.get("fetched", 0) <= time.time() and current.get("updated") == updated:
+        return current
+    data = dict(fetched=started, updated=updated, builds=builds, promos=promos)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(f".{os.getpid()}.{time.time_ns()}.tmp")
+        tmp.write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        pass  # 缓存不可写时仍返回本次查询结果
+    return data
+
+
+def _forge_mirror(mc: str) -> set[str]:
+    encoded = urllib.parse.quote(mc, safe="")
+    builds = net._get_raw(f"{net.BMCLAPI}/forge/minecraft/{encoded}", timeout=4)
+    versions = set()
+    for row in builds if isinstance(builds, list) else ():
+        if not isinstance(row, dict) or row.get("mcversion") != mc:
+            continue
+        version = str(row.get("version") or "")
+        branch = str(row.get("branch") or "")
+        if branch and not version.endswith("-" + branch):
+            version += "-" + branch
+        if _FORGE_VERSION.fullmatch(version):
+            versions.add(version)
+    return versions
+
+
+def forge_catalog(mc: str, *, force: bool = False) -> dict:
+    if not can_query_loader(mc, "forge"):
+        return {"ok": True, "versions": [], "recommended": ""}
+    path = _meta_cache_path("forge-catalog-v1")
+    data = _forge_snapshot(path)
+    stale = False
+    if force or not data or not 0 <= time.time() - data["fetched"] < _FORGE_TTL:
+        try:
+            data = _forge_official(path, data)
+        except (OSError, ValueError, HTTPException, ET.ParseError):
+            data = _forge_snapshot(path) or data
+            stale = True
+    prefix = mc + "-"
+    versions = {v[len(prefix):] for v in data.get("builds", ())
+                if v.startswith(prefix) and _FORGE_VERSION.fullmatch(v[len(prefix):])}
+    message = ""
+    if stale:
+        message = "暂时无法更新 Forge，已显示上次获取的版本。"
+        if net._mirror_base() == net.BMCLAPI:
+            try:
+                mirror = _forge_mirror(mc)
+                if mirror - versions:
+                    versions.update(mirror)
+                    message = "暂时无法更新官方列表，部分版本来自镜像。"
+            except (OSError, ValueError, HTTPException):
+                pass
+        if not versions:
+            return {"ok": False, "versions": [], "recommended": "", "message": "暂时无法获取 Forge 版本，请重试。"}
+    rec = str(data.get("promos", {}).get(mc + "-recommended") or "")
+    if rec and rec not in versions:
+        # 旧版官方推荐号省略了 Maven 分支后缀。如 1.8.9 的 11.15.1.2318-1.8.9。
+        matches = [v for v in versions if v.startswith(rec + "-")]
+        rec = matches[0] if len(matches) == 1 else ""
+    return {"ok": True, "versions": sorted(versions, key=lambda v: (_vkey(v), v), reverse=True),
+            "recommended": rec, "message": message}
+
+
+def list_forge(mc_version: str) -> list[str]:
+    result = forge_catalog(mc_version)
+    if not result["ok"]:
+        raise RuntimeError(result["message"])
+    return result["versions"]
 
 
 def installer_jar(loader: str, mc_version: str, loader_version: str) -> Path:
@@ -256,11 +451,71 @@ def installer_jar(loader: str, mc_version: str, loader_version: str) -> Path:
     return core.user_dir() / "cache" / name
 
 
+def _prefetch_horizon_release(on_log, on_progress) -> Path:
+    """清单和签名必须来自同一条线路。只发布通过验签和哈希校验的缓存。"""
+    from ml2 import horizon
+    root = horizon.horizon_root() / "release"
+    root.mkdir(parents=True, exist_ok=True)
+    base = f"https://github.com/horizon-rust/horizon/releases/download/{horizon.TAG}"
+    package = root / horizon.ASSET_NAME
+    sums, sig = root / "SHA256SUMS", root / "SHA256SUMS.sig"
+    pending, pending_sig = root / "SHA256SUMS.new", root / "SHA256SUMS.sig.new"
+    last = None
+    for source in net.github_candidates(base):
+        route = "GitHub 加速" if source != base else "GitHub 原址"
+        try:
+            on_log(f"[下载] Horizon 发布清单 · {route}")
+            net._download(source + "/SHA256SUMS", pending, official_only=True)
+            net._download(source + "/SHA256SUMS.sig", pending_sig, official_only=True)
+            expected = horizon.verified_asset_sha256(pending.read_bytes(), pending_sig.read_bytes())
+            if not package.is_file() or horizon._sha256_file(package) != expected:
+                on_log(f"[下载] Horizon 安装包 · {route}")
+                net._download(source + "/" + package.name, package, on_progress,
+                              sha256=expected, official_only=True)
+            else:
+                on_log("[下载] 复用已校验的 Horizon 安装包")
+            os.replace(pending, sums)
+            os.replace(pending_sig, sig)
+            return package
+        except Exception as exc:
+            last = exc
+            on_log(f"[下载] {route} 获取或校验失败（{type(exc).__name__}）")
+    if sums.is_file() and sig.is_file() and package.is_file():
+        expected = horizon.verified_asset_sha256(sums.read_bytes(), sig.read_bytes())
+        if horizon._sha256_file(package) == expected:
+            on_log("[下载] 使用已验签的本地 Horizon 发布包")
+            return package
+    raise RuntimeError(f"Horizon 下载失败：{last}") from last
+
+
+def horizon_manifest() -> Path:
+    """Horizon 需要 Mojang 原始字节，不能用启动器重排过的实例 JSON。"""
+    from ml2 import horizon
+    sha1 = "11f1aefe473eefba0af62e3286c33b692807b2eb"
+    name = horizon.HORIZON_MC_VERSION + ".json"
+    dest = horizon.horizon_root() / "release" / name
+    if not net.valid_file(dest, sha1):
+        net._download(f"https://piston-meta.mojang.com/v1/packages/{sha1}/{name}", dest,
+                      sha1=sha1, official_only=True)
+    return dest
+
+
+def prefetch_horizon_server(mc: Path, version: dict, on_progress=None) -> Path:
+    vid = version["id"]
+    info = version["downloads"]["server"]
+    dest = mc / "versions" / vid / f"{vid}-server.jar"
+    if not net.valid_file(dest, info["sha1"], info["size"]):
+        net._download(info["url"], dest, on_progress, sha1=info["sha1"], size=info["size"])
+    return dest
+
+
 def prefetch_installer(mc_version: str, loader: str, loader_version: str | None = None,
                        on_log=print, on_progress=None) -> Path:
-    """在正式安装前先把安装器 jar 下好（可以和其他下载并发跑）。返回 jar 路径。"""
+    """与游戏文件并行下载，给安装阶段返回本地安装包路径。"""
     import ml2.net as net
     loader = (loader or "").lower()
+    if loader == "horizon":
+        return _prefetch_horizon_release(on_log or (lambda _: None), on_progress)
     if loader == "neoforge":
         if not loader_version:
             vers = list_neoforge(mc_version)
@@ -300,6 +555,9 @@ def install_forge(mc_dir: Path, mc_version: str, loader_version: str | None = No
             raise RuntimeError(f"Forge 没有 {mc_version} 的构建")
         loader_version = vers[0]  # list_forge 已按新→旧排序
     jar = prefetch_installer(mc_version, "forge", loader_version, on_log)
+    legacy = _read_legacy_install_profile(jar)
+    if legacy is not None:
+        return _install_legacy_forge(legacy, jar, mc_dir, on_log)
     before = {p.name for p in _versions_dir(mc_dir).iterdir() if p.is_dir()}
     _tail: list[str] = []
     code = _run_installer(jar, mc_dir, java_exe, on_log, _tail)
@@ -715,15 +973,14 @@ def loader_game_supported(mc: str, kind: str) -> bool:
             raise RuntimeError("读取加载器支持的游戏版本失败")
         return any(isinstance(row, dict) and row.get("version") == mc for row in games)
     if kind == "forge":
-        games = _get_json(f"{net.BMCLAPI}/forge/minecraft")
-        if not isinstance(games, list) or not games:
-            raise RuntimeError("读取 Forge 支持的游戏版本失败")
-        return mc in games
+        return bool(list_forge(mc))
     return True
 
 
 def available_versions_raw(mc: str, kind: str) -> list:
     """某 MC 版本下该加载器所有可用构建（新→旧）；没有就返回空列表。"""
+    if kind == "forge":
+        return list_forge(mc)
     if not loader_game_supported(mc, kind):
         return []
     try:
@@ -735,8 +992,6 @@ def available_versions_raw(mc: str, kind: str) -> list:
             return _quilt_versions_v2(mc)
         if kind == "neoforge":
             return _neoforge_versions_v2(mc)
-        if kind == "forge":
-            return list_forge(mc) if "list_forge" in globals() else []
     except Exception:
         return []
     return []
@@ -744,6 +999,8 @@ def available_versions_raw(mc: str, kind: str) -> list:
 
 def available_versions(mc: str, kind: str) -> list:  # noqa: F811
     key = ((mc or "").strip(), (kind or "").lower())
+    if key[1] == "forge":
+        return list_forge(key[0])
     if key in _AV_CACHE:
         return list(_AV_CACHE[key])
     out = available_versions_raw(key[0], key[1])

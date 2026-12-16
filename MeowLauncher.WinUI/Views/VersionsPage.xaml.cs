@@ -1724,17 +1724,17 @@ public sealed partial class VersionsPage : Page, IPageSearchFilter
     {
         if (_launching) return;
         var running = GameSessions.IsRunning(versionId, _selected?.Root ?? "");
-        LaunchLabel.Text = running ? "结束游戏" : "启动该版本";
+        LaunchLabel.Text = running ? "结束游戏" : "启动游戏";
         LaunchGlyph.Glyph = running ? "\uE71A" : "\uE768";
-        AutomationProperties.SetName(DetailLaunch, running ? "结束这个实例的游戏" : "启动该版本");
+        AutomationProperties.SetName(DetailLaunch, running ? "结束这个实例的游戏" : "启动游戏");
     }
 
     private async Task StopGameAsync(string versionId)
     {
-        var row = GameSessions.Find(versionId, _selected?.Root ?? "");
-        var result = await App.Backend.StopGameAsync(row?.Pid ?? 0, versionId);
-        ShowToast(result.Ok ? InfoBarSeverity.Success : InfoBarSeverity.Error,
-            result.Ok ? "已结束游戏" : "结束失败", result.Message);
+        var root = _selected?.Root ?? "";
+        var row = GameSessions.Find(versionId, root);
+        var result = await LaunchWatcher.StopAsync(row?.Pid ?? 0, versionId, root);
+        if (!result.Ok) ShowToast(InfoBarSeverity.Error, "结束失败", result.Message);
         await GameSessions.RefreshAsync();
         UpdateLaunchButtonState(versionId);
     }

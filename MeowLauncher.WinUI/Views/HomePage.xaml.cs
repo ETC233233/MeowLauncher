@@ -1,4 +1,4 @@
-﻿using Microsoft.UI.Dispatching;
+using Microsoft.UI.Dispatching;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -898,14 +898,13 @@ public sealed partial class HomePage : Page
         AutomationProperties.SetName(ContinueLaunchButton, running ? "结束当前实例的游戏" : "启动当前实例");
     }
 
-    private void ShowLaunchOverlay(string versionId, string stage)
+    private void ShowLaunchOverlay(string versionId, string stage, VersionInfo? version)
     {
         _launchOverlayRevision++;
         _launchOverlayVersion = versionId;
         LaunchOverlayName.Text = versionId;
         LaunchCinemaCover.Source = ContinueCover.Source;
-        var selected = _snapshot?.Current;
-        LaunchCinemaIcon.Source = InstanceIcon.For(selected);
+        LaunchCinemaIcon.Source = InstanceIcon.For(version);
         LaunchOverlayTitle.Text = "正在准备游戏";
         LaunchOverlayStage.Text = stage;
         LaunchOverlay.Visibility = Visibility.Visible;
@@ -970,39 +969,42 @@ public sealed partial class HomePage : Page
 
     private void SetLaunchStage(string stage)
     {
-        if (LaunchOverlay.Visibility != Visibility.Visible || stage.StartsWith('@')) return;
-        var split = stage.IndexOf('|');
-        LaunchOverlayStage.Text = split >= 0 ? stage[(split + 1)..] : stage;
+        if (LaunchOverlay.Visibility != Visibility.Visible || string.IsNullOrWhiteSpace(stage)
+            || stage.StartsWith('@') || stage.StartsWith('›')) return;
+        var parts = stage.Split('|', 3);
+        if (parts.Length > 1 && !int.TryParse(parts[0], out _)) return;
+        LaunchOverlayStage.Text = parts[^1];
+        if (parts.Length == 3 && parts[0] is "2" or "3")
+            LaunchOverlayTitle.Text = "正在启动游戏";
     }
 
-    /// <summary>启动后等游戏进程真正出现在运行台账里，最多等 14 秒。</summary>
-    private async Task WaitForLaunchOverlayAsync(string versionId)
+    /// <summary>直接看启动结果中的进程，避免等窗口时反复启动后端查询台账。</summary>
+    private async Task WaitForLaunchOverlayAsync(int pid)
     {
-        SetLaunchStage("游戏进程已启动，正在进入游戏…");
-        for (var i = 0; i < 20; i++)
+        SetLaunchStage("等待游戏窗口");
+        if (pid <= 0) return;
+        await Task.Run(async () =>
         {
-            await GameSessions.RefreshAsync();
-            var game = GameSessions.Find(versionId, _snapshot?.Current?.Root ?? "");
-            if (game?.Pid > 0)
+            try
             {
-                try
+                using var process = System.Diagnostics.Process.GetProcessById(pid);
+                for (var i = 0; i < 56; i++)
                 {
-                    using var process = System.Diagnostics.Process.GetProcessById(game.Pid);
+                    process.Refresh();
                     if (process.HasExited || process.MainWindowHandle != IntPtr.Zero) break;
+                    await Task.Delay(250);
                 }
-                catch (ArgumentException) { break; }
             }
-            await Task.Delay(700);
-        }
-        HideLaunchOverlay();
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
+        });
     }
 
     private async Task StopGameAsync(string versionId)
     {
-        var row = GameSessions.Find(versionId, _snapshot?.Current?.Root ?? "");
-        var result = await App.Backend.StopGameAsync(row?.Pid ?? 0, versionId);
-        ShowToast(result.Ok ? InfoBarSeverity.Success : InfoBarSeverity.Error,
-            result.Ok ? "已结束游戏" : "结束失败", result.Message);
+        var root = _snapshot?.Current?.Root ?? "";
+        var row = GameSessions.Find(versionId, root);
+        var result = await LaunchWatcher.StopAsync(row?.Pid ?? 0, versionId, root);
+        if (!result.Ok) ShowToast(InfoBarSeverity.Error, "结束失败", result.Message);
         await GameSessions.RefreshAsync();
         ApplyContinueLaunchState(versionId);
         if (_snapshot is not null) _ = RefreshAsync(true);
@@ -1029,13 +1031,13 @@ public sealed partial class HomePage : Page
             version = _snapshot?.Versions.FirstOrDefault(v =>
                 string.Equals(v.Id, versionId, StringComparison.OrdinalIgnoreCase)
                 && (targetRoot.Length == 0 || string.Equals(v.Root, targetRoot, StringComparison.OrdinalIgnoreCase)));
-        var root = version?.Root ?? "";
+        var root = string.IsNullOrWhiteSpace(targetRoot) ? version?.Root ?? "" : targetRoot;
         if (GameSessions.IsRunning(versionId, root))
         {
             ShowToast(InfoBarSeverity.Informational, "已经在运行", $"{versionId} 的游戏进程还开着。");
             return;
         }
-        var task = TaskCenter.Add($"启动 {versionId}", "正在检查实例文件", "home", targetIcon: InstanceIcon.For(version));
+        var task = TaskCenter.Add($"启动 {versionId}", "读取实例设置", "home", targetIcon: InstanceIcon.For(version));
         var progress = new Progress<string>(stage =>
         {
             SetLaunchStage(stage);
@@ -1043,7 +1045,7 @@ public sealed partial class HomePage : Page
         });
         _launching = true;
         SetLaunchEnabled(false);
-        ShowLaunchOverlay(versionId, "正在切换实例…");
+        ShowLaunchOverlay(versionId, "读取实例设置", version);
         try
         {
             // 首页直接点启动时也要把 selected 落到这个实例，否则版本页的「当前」
@@ -1058,22 +1060,16 @@ public sealed partial class HomePage : Page
                 }
             }
 
-            if (!await VersionHealth.EnsureReadyAsync(versionId, XamlRoot, version?.Root ?? "", progress, task.Id))
-            {
-                if (TaskCenter.IsCancelled(task.Id)) return;
-                TaskCenter.Fail(task, "实例文件自动补全未完成。");
-                return;
-            }
-
+            // --launch 在同一进程内校验并按需补全，Horizon 由原生工具检查资源。
             if (TaskCenter.IsCancelled(task.Id)) return;
             var result = await App.Backend.LaunchAsync(versionId, progress, root: root, taskId: task.Id);
             if (TaskCenter.IsCancelled(task.Id)) return;
             if (result.Ok)
             {
                 TaskCenter.SetStage(task, "运行中");
-                LaunchWatcher.Track(versionId, task, 0, root);
+                LaunchWatcher.Track(versionId, task, result.Pid, root);
                 RefreshRequested?.Invoke(this, EventArgs.Empty);
-                await WaitForLaunchOverlayAsync(versionId);
+                await WaitForLaunchOverlayAsync(result.Pid);
                 if (string.Equals(App.MainWindow?.Preferences.AfterLaunch, "minimize", StringComparison.OrdinalIgnoreCase))
                     App.MainWindow?.MinimizeForGame();
             }

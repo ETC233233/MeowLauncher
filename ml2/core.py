@@ -349,6 +349,8 @@ class Version:
     @property
     def loader(self) -> str:
         """判断加载器：先看 libraries（最可靠），再看主类，最后看 mods 目录。"""
+        if str(self.raw.get("meowLoader") or "").lower() == "horizon":
+            return "Horizon"
         names = " ".join(str(l.get("name", "")).lower() for l in self.data.get("libraries", []))
         main = str(self.data.get("mainClass", "")).lower()
         vid = str(self.data.get("id", self.id)).lower()
@@ -384,6 +386,8 @@ class Version:
     @property
     def loader_version(self) -> str:
         """从 libraries 里解析加载器版本：Fabric 0.20.1 / Forge 47.2.0 / NeoForge 21.1.227。"""
+        if str(self.raw.get("meowLoader") or "").lower() == "horizon":
+            return str((self.raw.get("horizon") or {}).get("launchApi") or "")
         names = [str(l.get("name", "")) for l in self.data.get("libraries", [])]
         for n in names:
             low = n.lower()

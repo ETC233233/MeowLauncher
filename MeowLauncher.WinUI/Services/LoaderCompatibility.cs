@@ -5,6 +5,8 @@ internal static class LoaderCompatibility
 {
     internal static bool CanQuery(string game, string kind)
     {
+        // Horizon 由官方 Launch API 提供，当前只适配 26.3，不走外部版本查询。
+        if (kind == "horizon") return game == "26.3";
         if (kind is not ("fabric" or "quilt" or "forge" or "neoforge")) return false;
         if (System.Text.RegularExpressions.Regex.IsMatch(game, @"^\d+\.\d+(\.\d+)?$"))
         {

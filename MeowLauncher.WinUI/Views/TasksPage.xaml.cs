@@ -312,9 +312,8 @@ public sealed partial class TasksPage : Page
         button.IsEnabled = false;
         try
         {
-            var result = await App.Backend.StopGameAsync(pid, row?.Version ?? "");
-            ShowToast(result.Ok ? InfoBarSeverity.Success : InfoBarSeverity.Error,
-                result.Ok ? "已结束游戏" : "结束失败", result.Message);
+            var result = await LaunchWatcher.StopAsync(pid, row?.Version ?? "", row?.Root ?? "");
+            if (!result.Ok) ShowToast(InfoBarSeverity.Error, "结束失败", result.Message);
             await GameSessions.RefreshAsync();
             Refresh();
         }
@@ -481,13 +480,7 @@ public static class TaskVisuals
             : "可取消：中止这次后台操作，已经启动的游戏不会被关闭。";
     }
 
-    private static bool LaunchHandedOff(string? detail)
-    {
-        var text = detail ?? "";
-        return text.Contains("进程已启动", StringComparison.Ordinal)
-               || text.Contains("正在记录启动时间", StringComparison.Ordinal)
-               || text.Contains("已记录启动时间", StringComparison.Ordinal);
-    }
+    private static bool LaunchHandedOff(string? detail) => TaskCenter.LaunchHandedOff(detail);
 
     // ── 通知通道 ────────────────────────────────────────────────────────
 

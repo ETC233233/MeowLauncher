@@ -146,9 +146,7 @@
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
                                             <Border Width="28" Height="28" CornerRadius="4" VerticalAlignment="Center">
-                                                <Border.Background>
-                                                    <ImageBrush ImageSource="{Binding Icon}" Stretch="Uniform" />
-                                                </Border.Background>
+                                                <Image Source="{Binding Icon}" Stretch="Uniform" />
                                             </Border>
                                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="0">
                                                 <TextBlock Text="{Binding Title}" FontSize="{StaticResource FontSizeBody}"
@@ -252,9 +250,7 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <Border Width="32" Height="32" CornerRadius="4" VerticalAlignment="Center">
-                                            <Border.Background>
-                                                <ImageBrush ImageSource="{Binding Icon}" Stretch="Uniform" />
-                                            </Border.Background>
+                                            <Image Source="{Binding Icon}" Stretch="Uniform" />
                                         </Border>
                                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                                             <StackPanel Orientation="Horizontal" Spacing="8">

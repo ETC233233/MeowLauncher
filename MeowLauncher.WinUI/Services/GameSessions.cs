@@ -28,11 +28,13 @@ public static class GameSessions
     public static RunningGame? Find(string versionId, string root = "")
     {
         if (string.IsNullOrWhiteSpace(versionId)) return null;
+        var wantRoot = !string.IsNullOrWhiteSpace(root);
+        var normalizedRoot = wantRoot ? GameDirectoryResolver.Normalize(root) : "";
         lock (Gate)
         {
             return _running.FirstOrDefault(row =>
                 string.Equals(row.Version, versionId, StringComparison.OrdinalIgnoreCase)
-                && (root.Length == 0 || row.Root.Length == 0 || string.Equals(GameDirectoryResolver.Normalize(row.Root), GameDirectoryResolver.Normalize(root), StringComparison.OrdinalIgnoreCase)));
+                && (!wantRoot || (row.Root.Length > 0 && string.Equals(GameDirectoryResolver.Normalize(row.Root), normalizedRoot, StringComparison.OrdinalIgnoreCase))));
         }
     }
 
@@ -84,10 +86,11 @@ public static class GameSessions
         if (a.Count != b.Count) return false;
         for (var i = 0; i < a.Count; i++)
         {
-            if (a[i].Pid != b[i].Pid || !string.Equals(a[i].Version, b[i].Version, StringComparison.Ordinal))
-            {
-                return false;
-            }
+        if (a[i].Pid != b[i].Pid || !string.Equals(a[i].Version, b[i].Version, StringComparison.Ordinal)
+            || !string.Equals(a[i].Root, b[i].Root, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
         }
 
         return true;

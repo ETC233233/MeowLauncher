@@ -11,7 +11,8 @@ namespace MeowLauncher.WinUI.Views;
 
 /// <summary>打开下载子页要带的东西：版本、宿主（关闭用）、开始安装的回调（由列表页负责装，列表页一直活着）。</summary>
 public sealed record DownloadDetailArgs(MojangVersionInfo Version, ISubPageHost Host,
-    Action<string, string, DownloadApiSelection?, string, string> StartInstall, VersionInfo? Target = null);
+    Action<string, string, DownloadApiSelection?, string, string> StartInstall, VersionInfo? Target = null,
+    bool RefreshForge = false);
 
 public sealed record DownloadApiSelection(string ProjectId, string VersionId);
 
@@ -137,11 +138,11 @@ public sealed partial class DownloadDetailPage : Page
     private int _apiRequest;
     private string _appliedLoader = "";
 
-    private static readonly Dictionary<string, LoaderSupportResult> _supportCache = new(StringComparer.Ordinal);
+    // Forge 的过期和降级由后端统一判断，页面只保留当前显示的结果。
+    private static readonly Dictionary<(string Game, string Kind), LoaderKindInfo> _supportCache = new();
 
     private DownloadDetailArgs? _args;
     private MojangVersionInfo? _version;
-    private LoaderSupportResult? _support;
 
     /// <summary>每个加载器单独回来的结果：不能等四种都查完再放行版本下拉，否则先回来的 Forge 会被判成「版本还没选到」。</summary>
     private readonly Dictionary<string, LoaderKindInfo> _kinds = new(StringComparer.OrdinalIgnoreCase);
@@ -177,6 +178,7 @@ public sealed partial class DownloadDetailPage : Page
         _appliedLoader = "";
         ConfigureApi("");
         _loaderRows.Clear();
+        _kinds.Clear();
         var dirs = GameDirectoryResolver.Resolve(App.MainWindow?.Preferences ?? AppPreferencesStore.Load());
         DetailDir.ItemsSource = dirs;
         DetailDir.SelectedIndex = dirs.Count > 0 ? 0 : -1;
@@ -194,15 +196,20 @@ public sealed partial class DownloadDetailPage : Page
 
         SetLoaderNote("");
         _loaderRows.Add(new LoaderRow("vanilla", "原版", "不带 Mod 加载器", true) { Visible = true });
-        foreach (var kind in new[] { "fabric", "forge", "neoforge", "quilt" })
+        foreach (var kind in new[] { "fabric", "forge", "neoforge", "quilt", "horizon" })
+        {
+            // Horizon 必须在新建实例时准备资源，现有实例的加载器编辑不支持它。
+            if (kind == "horizon" && args.Target is not null) continue;
             _loaderRows.Add(new LoaderRow(kind, LoaderLabel(kind), "正在查询…", false)
             { Visible = LoaderCompatibility.CanQuery(v.Id, kind), Loading = LoaderCompatibility.CanQuery(v.Id, kind) });
+        }
         RefreshLoaderList();
 
         DetailAncientNote.Visibility = v.Type is "old_beta" or "old_alpha" ? Visibility.Visible : Visibility.Collapsed;
         ApplyLoaderSelection();
         _ = RefreshInstalledKindsAsync(v);
-        await LoadSupportAsync(v);
+        await Task.WhenAll(_loaderRows.Skip(1).Where(row => row.Visible)
+            .Select(row => LoadKindAsync(v, row, row.Kind == "forge" && args.RefreshForge)));
     }
 
     private void RefreshLoaderList() =>
@@ -232,6 +239,7 @@ public sealed partial class DownloadDetailPage : Page
         "forge" => "Forge",
         "neoforge" => "NeoForge",
         "quilt" => "Quilt",
+        "horizon" => "Horizon",
         _ => "原版",
     };
 
@@ -331,103 +339,57 @@ public sealed partial class DownloadDetailPage : Page
     private static string KindOfLoader(string? raw)
     {
         var loader = raw ?? "";
-        foreach (var kind in new[] { "neoforge", "fabric", "quilt", "forge" })
+        foreach (var kind in new[] { "horizon", "neoforge", "fabric", "quilt", "forge" })
             if (loader.Contains(kind, StringComparison.OrdinalIgnoreCase)) return kind;
         return "";
     }
 
-    private bool AllLoadersOk(LoaderSupportResult support) => FailedLoaders(support).Count == 0;
-
-    /// <summary>版本列表没查到的加载器名（网络 / 超时）。已安装的行状态栏写的是「已安装」，失败只能靠底部这行说明。</summary>
-    private List<string> FailedLoaders(LoaderSupportResult support) =>
-        _loaderRows.Skip(1)
-            .Where(r => support.Kinds.TryGetValue(r.Kind, out var k) && !k.Ok)
-            .Select(r => r.Name)
-            .ToList();
-
-    /// <summary>四种加载器各自一个请求，谁先回来先显示谁；单个失败只影响它自己的行。</summary>
-    private async Task LoadSupportAsync(MojangVersionInfo v)
+    private async Task LoadKindAsync(MojangVersionInfo v, LoaderRow row, bool force = false)
     {
-        DetailLoaderRetry.Visibility = Visibility.Collapsed;
-        _kinds.Clear();
-        var kinds = new Dictionary<string, LoaderKindInfo>(StringComparer.OrdinalIgnoreCase);
-        foreach (var row in _loaderRows.Skip(1))
-        {
-            row.Failed = false;
-            row.Visible = LoaderCompatibility.CanQuery(v.Id, row.Kind);
-            row.Loading = row.Visible;
-            row.SetBase("正在查询…", false);
-        }
-        RefreshLoaderList();
-        ApplyLoaderSelection();
-        SetLoaderNote("");
-
-        if (_supportCache.TryGetValue(v.Id, out var cached))
-        {
-            foreach (var kv in cached.Kinds)
-            {
-                kinds[kv.Key] = kv.Value;
-                _kinds[kv.Key] = kv.Value;
-            }
-            foreach (var row in _loaderRows.Skip(1))
-                ApplyKindToRow(row, kinds.TryGetValue(row.Kind, out var info) ? info : null);
-            _support = cached;
-            RefreshLoaderList();
-            ApplyLoaderSelection();
-            RefreshLoaderNote();
-            return;
-        }
-
-        var jobs = _loaderRows.Skip(1).Where(row => row.Visible).Select(row => LoadKindAsync(v, row, kinds)).ToArray();
-        await Task.WhenAll(jobs);
-        if (_version is null || _version.Id != v.Id) return;
-
-        _support = new LoaderSupportResult(true, "", kinds);
-        // 查清楚了但确实没有可用版本的加载器才收起；失败的留着让用户重试。
-        foreach (var row in _loaderRows.Skip(1))
-            if (kinds.TryGetValue(row.Kind, out var info) && info.Ok && info.Versions.Count == 0)
-                row.Visible = false;
-        if (kinds.Count > 0 && kinds.Values.All(k => k.Ok))
-            _supportCache[v.Id] = _support;
-
-        RefreshLoaderList();
-        ApplyLoaderSelection();
-        RefreshLoaderNote();
-    }
-
-    private async Task LoadKindAsync(MojangVersionInfo v, LoaderRow row, Dictionary<string, LoaderKindInfo> kinds)
-    {
-        if (!LoaderCompatibility.CanQuery(v.Id, row.Kind)) { row.Visible = false; row.Loading = false; return; }
+        if (!LoaderCompatibility.CanQuery(v.Id, row.Kind)) return;
+        var key = (v.Id, row.Kind);
         row.Loading = true;
+        row.Failed = false;
+        if (row.Kind == "forge") RefreshForgeButton.IsEnabled = false;
         LoaderKindInfo info;
-        try { info = await App.Backend.GetLoaderKindAsync(v.Id, row.Kind); }
-        catch (Exception ex) { info = new LoaderKindInfo(false, ex.Message, Array.Empty<string>(), ""); }
-        finally { row.Loading = false; }
-        if (_version is null || _version.Id != v.Id) return;
-        kinds[row.Kind] = info;
+        if (row.Kind != "forge" && !force && _supportCache.TryGetValue(key, out var cached))
+            info = cached;
+        else
+        {
+            try { info = await App.Backend.GetLoaderKindAsync(v.Id, row.Kind, force); }
+            catch (Exception ex) { info = new LoaderKindInfo(false, ex.Message, Array.Empty<string>(), ""); }
+            if (!_loaderRows.Contains(row) || _version != v) return;
+            if (row.Kind != "forge" && info.Ok) _supportCache[key] = info;
+        }
+
+        if (row.Kind == "forge")
+        {
+            RefreshForgeButton.IsEnabled = true;
+            // 手动更新失败时保留用户正在选择的版本（例如后端超时或磁盘缓存不可写）。
+            if (!info.Ok && _kinds.TryGetValue(row.Kind, out var old) && old.Ok && old.Versions.Count > 0)
+                info = old with { Message = "Forge 版本刷新失败，已保留原列表。" };
+        }
         _kinds[row.Kind] = info;
         ApplyKindToRow(row, info);
         RefreshLoaderList();
-        if (row.Kind == _selKind) ApplyLoaderSelection();
+        if (row.Kind == _selKind)
+        {
+            if (!row.Visible) _selKind = "vanilla";
+            ApplyLoaderSelection();
+        }
+        else RefreshLoaderNote();
     }
 
     /// <summary>把单个加载器的查询结果写到它那一行。</summary>
-    private void ApplyKindToRow(LoaderRow row, LoaderKindInfo? info)
+    private void ApplyKindToRow(LoaderRow row, LoaderKindInfo info)
     {
         row.Loading = false;
         if (_version is { } version && !LoaderCompatibility.CanQuery(version.Id, row.Kind))
         { row.Visible = false; return; }
-        if (info is null)
-        {
-            row.Failed = true;
-            row.SetBase("版本查询超时，请重试", true);
-            row.Visible = true;
-            return;
-        }
         if (!info.Ok)
         {
             row.Failed = true;
-            row.SetBase("版本查询超时，请重试", true);
+            row.SetBase("点击重试", true);
             row.Visible = true;
         }
         else if (info.Versions.Count > 0)
@@ -439,6 +401,7 @@ public sealed partial class DownloadDetailPage : Page
         else
         {
             row.Failed = false;
+            row.Visible = false;
             row.SetBase("无可用版本", false);
         }
     }
@@ -455,50 +418,38 @@ public sealed partial class DownloadDetailPage : Page
     /// <summary>列表下方那一行说明：由当前查询结果决定，选中行的失败提示在 ApplyLoaderSelection 里覆盖它。</summary>
     private void RefreshLoaderNote()
     {
-        if (_support is null) return;
-        if (!_support.Ok)
-            SetLoaderNote("读取加载器清单失败，暂时只能装原版。", retry: true);
-        else if (FailedLoaders(_support) is { Count: > 0 })
-            SetLoaderNote("加载失败的加载器可以点它那一行重试。", retry: true);
+        if (_selKind == "forge" && _kinds.TryGetValue("forge", out var forge) && forge.Ok && forge.Message.Length > 0)
+            SetLoaderNote(forge.Message);
+        else if (_loaderRows.Any(r => r.Failed))
+            SetLoaderNote("部分版本暂时无法获取，点击对应的加载器重试。", retry: true);
         else if (!_loaderRows.Skip(1).Any(r => r.Visible))
             SetLoaderNote("此版本没有可用的加载器，只能安装原版。");
         else
             SetLoaderNote("");
     }
 
-    private async Task RetryKindAsync(MojangVersionInfo v, LoaderRow row)
+    private async void RefreshForge_Click(object sender, RoutedEventArgs e)
     {
-        _supportCache.Remove(v.Id);
-        var kinds = _support is null
-            ? new Dictionary<string, LoaderKindInfo>(StringComparer.OrdinalIgnoreCase)
-            : new Dictionary<string, LoaderKindInfo>(_support.Kinds, StringComparer.OrdinalIgnoreCase);
-        await LoadKindAsync(v, row, kinds);
-        if (_version is null || _version.Id != v.Id) return;
-        _support = new LoaderSupportResult(true, "", kinds);
-        RefreshLoaderList();
-        ApplyLoaderSelection();
-        RefreshLoaderNote();
+        if (_version is { } v && _loaderRows.FirstOrDefault(r => r.Kind == "forge") is { Loading: false } row)
+            await LoadKindAsync(v, row, force: true);
     }
 
-    private void DetailLoaderRetry_Click(object sender, RoutedEventArgs e)
+    private async void DetailLoaderRetry_Click(object sender, RoutedEventArgs e)
     {
-        if (_version is null) return;
-        _supportCache.Remove(_version.Id);
-        _ = LoadSupportAsync(_version);
+        if (_version is not { } v) return;
+        await Task.WhenAll(_loaderRows.Where(row => row.Failed && !row.Loading)
+            .Select(row => LoadKindAsync(v, row, force: true)));
     }
 
     private void DetailLoaderVersion_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateSummary();
 
     private void DetailLoader_ItemClick(object sender, ItemClickEventArgs e)
     {
-        if (e.ClickedItem is not LoaderRow row) return;
+        if (e.ClickedItem is not LoaderRow row || row.Loading) return;
         // 查询失败的行：点一下只重查这一个加载器。
         if (row.Failed && _version is not null)
         {
-            row.Loading = true;
-            row.SetBase("正在查询…", false);
-            row.Failed = false;
-            _ = RetryKindAsync(_version, row);
+            _ = LoadKindAsync(_version, row, force: true);
             return;
         }
         if (!row.Enabled) return;
@@ -521,7 +472,7 @@ public sealed partial class DownloadDetailPage : Page
         var changed = kind != _appliedLoader;
         var previousVersion = changed ? null : (DetailLoaderVersion.SelectedItem as LoaderChoice)?.Version;
         _appliedLoader = kind;
-        DetailIconBrush.ImageSource = _loaderRows.FirstOrDefault(row => row.Kind == kind)?.Icon;
+        DetailIconImage.Source = _loaderRows.FirstOrDefault(row => row.Kind == kind)?.Icon;
         if (changed && IsLoaded) Motion.Enter(DetailIcon, fromY: 4, durationMs: 155);
         DetailLoaderVersion.ItemsSource = null;
 
@@ -534,9 +485,8 @@ public sealed partial class DownloadDetailPage : Page
         }
 
         DetailLoaderVersionLabel.Text = $"{LoaderLabel(kind)} 版本";
-        LoaderKindInfo? info = _kinds.TryGetValue(kind, out var live)
-            ? live
-            : (_support is not null && _support.Kinds.TryGetValue(kind, out var i) ? i : null);
+        RefreshForgeButton.Visibility = kind == "forge" ? Visibility.Visible : Visibility.Collapsed;
+        _kinds.TryGetValue(kind, out var info);
         if (info is null || !info.Ok || info.Versions.Count == 0)
         {
             DetailLoaderVersionCard.Visibility = Visibility.Collapsed;
@@ -648,7 +598,9 @@ public sealed partial class DownloadDetailPage : Page
         }
         var kind = _selKind;
         var loaderVersion = (DetailLoaderVersion.SelectedItem as LoaderChoice)?.Version ?? "";
-        var proposed = kind == "vanilla" ? _version.Id : $"{_version.Id}-{LoaderLabel(kind)}_{loaderVersion}";
+        var proposed = kind == "vanilla" ? _version.Id
+            : kind == "horizon" ? $"{_version.Id}-Horizon"
+            : $"{_version.Id}-{LoaderLabel(kind)}_{loaderVersion}";
         if (_args?.Target is null && InstanceName.Text == _suggestedName)
         {
             _settingName = true;

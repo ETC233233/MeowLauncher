@@ -163,7 +163,7 @@ _STILL_ACTIVE = 259
 _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 
 
-_GAME_PROCESS_NAMES = ("javaw.exe", "java.exe")
+_GAME_PROCESS_NAMES = ("javaw.exe", "java.exe", "horizon-client.exe")
 
 
 def _process_image_name(handle) -> str:
@@ -179,8 +179,62 @@ def _process_image_name(handle) -> str:
         return ""
 
 
-def pid_alive(pid: int) -> bool:
-    """pid 存活 **且** 仍是 java/javaw 进程（防止进程号被系统复用后误判）。"""
+def _process_creation_stamp(handle) -> int:
+    """进程创建时间（Windows FILETIME，100ns 精度）；取不到返回 0。"""
+    try:
+        from ctypes import wintypes
+        creation = wintypes.FILETIME()
+        exit_time = wintypes.FILETIME()
+        kernel_time = wintypes.FILETIME()
+        user_time = wintypes.FILETIME()
+        kernel32 = ctypes.windll.kernel32
+        if not kernel32.GetProcessTimes(
+            handle, ctypes.byref(creation), ctypes.byref(exit_time),
+            ctypes.byref(kernel_time), ctypes.byref(user_time),
+        ):
+            return 0
+        return (int(creation.dwHighDateTime) << 32) | int(creation.dwLowDateTime)
+    except Exception:
+        return 0
+
+
+def _process_identity(pid: int) -> dict:
+    """记录进程身份：映像名 + 创建时间。用它们在之后确认还是同一个进程。"""
+    info = {"image": "", "created": 0}
+    if not pid:
+        return info
+    try:
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+        if not handle:
+            return info
+        try:
+            info["image"] = _process_image_name(handle)
+            info["created"] = _process_creation_stamp(handle)
+        finally:
+            kernel32.CloseHandle(handle)
+    except Exception:
+        pass
+    return info
+
+
+def _filetime_to_unix_ms(stamp: int) -> int:
+    return int(stamp) // 10000 - 11644473600000
+
+
+def _same_dir(a: str, b: str) -> bool:
+    try:
+        return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+    except Exception:
+        return str(a).casefold() == str(b).casefold()
+
+
+def pid_alive(pid: int, row: dict | None = None) -> bool:
+    """pid 存活且仍是台账里记录的那个游戏进程。
+
+    记录里有创建时间就精确比对创建时间（PID 被系统复用后创建时间必然不同）；
+    旧台账没有创建时间时退回按进程名 + 启动时间容差判断。
+    """
     if not pid:
         return False
     try:
@@ -195,7 +249,21 @@ def pid_alive(pid: int) -> bool:
             if code.value != _STILL_ACTIVE:
                 return False
             name = _process_image_name(handle)
-            return (not name) or name in _GAME_PROCESS_NAMES
+            if not name or name not in _GAME_PROCESS_NAMES:
+                return False
+            expected_name = str((row or {}).get("image") or "").lower()
+            if expected_name and name != expected_name:
+                return False
+            created = int((row or {}).get("created") or 0)
+            if created:
+                actual = _process_creation_stamp(handle)
+                return bool(actual) and actual == created
+            started = int((row or {}).get("startedAt") or 0)
+            if row is not None and started:
+                actual = _process_creation_stamp(handle)
+                if actual and abs(_filetime_to_unix_ms(actual) - started) > 10000:
+                    return False
+            return True
         finally:
             kernel32.CloseHandle(handle)
     except Exception:
@@ -204,7 +272,7 @@ def pid_alive(pid: int) -> bool:
 
 def _prune_running() -> list[dict]:
     rows = _load_running()
-    alive = [row for row in rows if pid_alive(int(row.get("pid") or 0))]
+    alive = [row for row in rows if pid_alive(int(row.get("pid") or 0), row)]
     if len(alive) != len(rows):
         _save_running(alive)
     return alive
@@ -220,48 +288,72 @@ def _kill_tree(pid: int) -> bool:
     if not pid:
         return False
     try:
-        subprocess.run(
+        done = subprocess.run(
             ["taskkill", "/PID", str(pid), "/T", "/F"],
             capture_output=True, timeout=20,
             creationflags=0x08000000,
         )
-        return True
+        if done.returncode == 0:
+            return True
     except Exception:
-        try:
-            kernel32 = ctypes.windll.kernel32
-            handle = kernel32.OpenProcess(0x0001, False, int(pid))
-            if handle:
-                try:
-                    return bool(kernel32.TerminateProcess(handle, 1))
-                finally:
-                    kernel32.CloseHandle(handle)
-        except Exception:
-            pass
+        pass
+    try:
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x0001, False, int(pid))
+        if handle:
+            try:
+                return bool(kernel32.TerminateProcess(handle, 1))
+            finally:
+                kernel32.CloseHandle(handle)
+    except Exception:
+        pass
     return False
 
 
-def stop_game(vid: str = "", pid: int = 0) -> dict:
+def stop_game(vid: str = "", pid: int = 0, root: str = "") -> dict:
     rows = _prune_running()
+    want_root = str(root or "").strip()
+    if not want_root and not pid:
+        # 按实例名结束时必须限定到同一个游戏目录，避免不同目录下的同名实例被一起结束。
+        want_root = str(os.environ.get("MEOW_MC_DIR") or "").strip()
+        if not want_root:
+            try:
+                want_root = str(game_dir(load_settings()))
+            except Exception:
+                want_root = ""
+
+    def same_root(row: dict) -> bool:
+        if not want_root:
+            return True
+        row_root = str(row.get("root") or "").strip()
+        return bool(row_root) and _same_dir(row_root, want_root)
+
     targets = []
     for row in rows:
         row_pid = int(row.get("pid") or 0)
-        if pid and row_pid == pid:
+        if pid and row_pid == pid and same_root(row):
             targets.append(row)
-        elif not pid and vid and str(row.get("version") or "") == vid:
+        elif not pid and vid and str(row.get("version") or "") == vid and same_root(row):
             targets.append(row)
     if not targets:
         return {"ok": False, "message": "没有找到正在运行的游戏进程。", "running": rows}
     killed = []
+    failed = []
     for row in targets:
         row_pid = int(row.get("pid") or 0)
-        if _kill_tree(row_pid):
+        if _kill_tree(row_pid) or not pid_alive(row_pid, row):
             killed.append(row_pid)
+        else:
+            failed.append(row_pid)
     remain = [row for row in rows if int(row.get("pid") or 0) not in killed]
     _save_running(remain)
     if not killed:
         return {"ok": False, "message": "结束进程失败，可能权限不足。", "running": remain}
     name = str(targets[-1].get("version") or vid or "游戏")
-    return {"ok": True, "message": f"已结束 {name}", "running": remain}
+    message = f"已结束 {name}"
+    if failed:
+        message += f"，另有 {len(failed)} 个进程未能结束"
+    return {"ok": True, "message": message, "running": remain}
 
 
 def add_offline_account(name: str, variant: str = "classic") -> dict:
@@ -1711,6 +1803,9 @@ def active_account(st: dict) -> dict:
 
 
 def _loader_of(meta: dict) -> tuple[str, str]:
+    if str(meta.get("meowLoader") or "").lower() == "horizon":
+        hmeta = meta.get("horizon") or {}
+        return "Horizon", str(hmeta.get("launchApi") or "Launch API 0.1.1")
     libs = meta.get("libraries") or []
     for lib in libs:
         if not isinstance(lib, dict):
@@ -3453,6 +3548,8 @@ def _tail_lines(path, limit: int = 18) -> list:
     """读日志文件最后几行，给前端做「实时日志尾」。"""
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            # 旧实例日志可能有几十 MB，启动时只取末尾，避免整份解码。
+            handle.seek(max(0, os.fstat(handle.fileno()).st_size - 32768))
             lines = [ln.rstrip() for ln in handle.readlines()[-limit:]]
         return [ln for ln in lines if ln.strip()]
     except OSError:
@@ -3505,7 +3602,7 @@ def verify_version(vid: str) -> dict:
             "samples": [{"kind": g["kind"], "name": g["name"]} for g in gaps[:12]]}
 
 
-def repair_version(vid: str, emit=None) -> dict:
+def repair_version(vid: str, emit=None, *, checked=None) -> dict:
     """补齐实例缺失的客户端 jar / 库 / 资源。emit 走「百分比|文案」。"""
     root = Path(os.getcwd())
     sys.path.insert(0, str(root))
@@ -3519,17 +3616,21 @@ def repair_version(vid: str, emit=None) -> dict:
     mc = game_dir(st)
     if not (mc / "versions" / vid / f"{vid}.json").exists():
         return {"ok": False, "message": f"找不到实例 {vid} 的版本文件。"}
-    ver = core.Version(mc, vid)
-    initial = _version_file_gaps(ver)["gaps"]
+    ver = checked["version"] if checked is not None else core.Version(mc, vid)
+    if ver.mc != mc or ver.id != vid:
+        return {"ok": False, "message": "游戏目录已变更，请重新启动。"}
+    initial = checked["gaps"] if checked is not None else _version_file_gaps(ver)["gaps"]
     for gap in initial:
         if gap["kind"] == "asset-index":
             if not gap.get("url"):
                 return {"ok": False, "errorCode": "FILE-INDEX", "message": "资源索引损坏且没有下载地址，请重新安装实例。"}
             stage(1, "正在修复资源索引…")
             net._download(gap["url"], Path(gap["path"]), sha1=gap.get("sha1", ""), size=gap.get("size", 0))
-    gaps = [g for g in _version_file_gaps(ver)["gaps"] if g.get("url")]
+    if any(g["kind"] == "asset-index" for g in initial):
+        initial = _version_file_gaps(ver)["gaps"]
+    gaps = [g for g in initial if g.get("url")]
     if not gaps:
-        left = _version_file_gaps(ver)["gaps"]
+        left = initial
         if not left:
             return {"ok": True, "message": "文件本来就是完整的。", "downloaded": 0, "failed": 0}
         return {"ok": False, "downloaded": 0, "failed": len(left),
@@ -3579,6 +3680,60 @@ def repair_version(vid: str, emit=None) -> dict:
     return {"ok": True, "downloaded": done, "failed": 0, "message": f"已补全 {done} 个文件。"}
 
 
+def _fill_install_gaps(mc: Path, vid: str, ui) -> None:
+    """安装收尾：按与启动相同的严格规则校验并补齐，保证装完即可直接启动。"""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    from ml2 import core, net
+
+    gaps = _version_file_gaps(core.Version(mc, vid))["gaps"]
+    for gap in gaps:
+        if gap["kind"] == "asset-index":
+            if not gap.get("url"):
+                raise RuntimeError("资源索引损坏且没有下载地址，请重新安装实例。")
+            ui.stage(99, "修复资源索引")
+            net._download(gap["url"], Path(gap["path"]), sha1=gap.get("sha1", ""), size=gap.get("size", 0))
+    if any(g["kind"] == "asset-index" for g in gaps):
+        gaps = _version_file_gaps(core.Version(mc, vid))["gaps"]
+    missing_url = [g for g in gaps if not g.get("url")]
+    if missing_url:
+        raise RuntimeError(f"有 {len(missing_url)} 个文件缺失且没有下载地址，安装未完成，请重新安装实例。")
+    if not gaps:
+        ui.log("[安装] 文件完整性校验通过")
+        return
+
+    total = len(gaps)
+    done = 0
+    failed = []
+    lock = threading.Lock()
+    ui.log(f"[安装] 发现 {total} 个文件缺失或损坏，开始补全")
+
+    def fetch(gap: dict) -> None:
+        dest = Path(gap["path"])
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        net._download(gap["url"], dest, sha1=gap.get("sha1", ""), size=gap.get("size", 0))
+
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        futs = {ex.submit(fetch, g): g for g in gaps}
+        for future in as_completed(futs):
+            gap = futs[future]
+            error = ""
+            try:
+                future.result()
+            except Exception as exc:
+                error = f"{type(exc).__name__}: {exc}"
+            with lock:
+                done += 1
+                if error:
+                    failed.append(f"{gap.get('name') or Path(gap['path']).name}: {error}")
+                ui.stage(99, f"补全游戏文件（{done}/{total}）")
+    if failed:
+        raise RuntimeError(f"{len(failed)} 个文件补全失败：{'; '.join(failed[:3])}")
+    remaining = _version_file_gaps(core.Version(mc, vid))["gaps"]
+    if remaining:
+        raise RuntimeError(f"仍有 {len(remaining)} 个文件缺失或损坏，安装未完成，请重试。")
+    ui.log(f"[安装] 已补全 {total} 个文件")
+
+
 def _auto_java(need: int) -> str:
     from ml2.java import find_java_any
 
@@ -3607,7 +3762,8 @@ def install_java(major: int, emit=None) -> dict:
         return {"ok": False, "message": f"下载 Java {major} 失败：{exc}"}
 
 
-def launch_version(vid: str, emit=None, *, java_once: str = "", offline: bool = False) -> dict:
+def launch_version(vid: str, emit=None, *, java_once: str = "", offline: bool = False,
+                   auto_repair: bool = False) -> dict:
     """启动实例：走 --progress 时逐行吐阶段事件（`序号|短标题|说明`）与日志尾（`› 文本`）。"""
     def stage(index: int, detail: str) -> None:
         if emit is None:
@@ -3627,7 +3783,7 @@ def launch_version(vid: str, emit=None, *, java_once: str = "", offline: bool = 
             return {"ok": True, "pid": int(row.get("pid") or 0), "alreadyRunning": True,
                     "message": f"{vid} 已经在运行中。"}
 
-    stage(0, "读取启动配置")
+    stage(0, "读取实例设置")
     log(f"工作目录 {root}")
     from ml2 import core  # 延迟导入，--snapshot 不需要加载启动引擎
 
@@ -3640,7 +3796,7 @@ def launch_version(vid: str, emit=None, *, java_once: str = "", offline: bool = 
             return {"ok": False, "errorCode": "AUTH-NETWORK",
                     "message": "当前处于离线状态，Microsoft 账户需要联网进行正版验证。可以切换到离线账户启动本地实例。"}
         from ml2 import session
-        stage(0, "正在验证 Minecraft 正版会话…")
+        stage(0, "确认登录状态")
         try:
             original_key = _acc_key(acc)
             fresh = session.validate_account(acc, str(acc.get("msClientId") or st.get("msClientId") or __import__("ml2.auth", fromlist=["x"]).CLIENT_ID))
@@ -3655,14 +3811,63 @@ def launch_version(vid: str, emit=None, *, java_once: str = "", offline: bool = 
             return {"ok": False, "needLogin": exc.need_login, "errorCode": exc.code, "message": str(exc)}
     log(f"账户 {acc.get('name')}（{acc.get('type') or 'offline'}）")
 
-    stage(1, "检查 Java 运行时")
     mc = game_dir(st)
     version = core.Version(mc, vid)
+    if str(getattr(version, "loader", "") or "") == "Horizon":
+        # Horizon 走官方 Launch API：跳过通用 Java/JVM/版本补齐，直接交给 horizon.py。
+        stage(1, "检查 Horizon 资源")
+        log(f"游戏目录 {mc}")
+        log(f"实例 {vid}，加载器 Horizon")
+        try:
+            from ml2 import horizon as _horizon
+            res = _horizon.launch(vid, mc, version, acc, on_ready=lambda: stage(2, "启动 Horizon"))
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "errorCode": "HORIZON-LAUNCH", "message": str(exc)}
+        pid = int(res.get("pid") or 0)
+        log_path = str(res.get("log_path") or "")
+        stage(3, "等待游戏窗口")
+        if pid:
+            rows = [row for row in _prune_running()
+                    if str(row.get("version") or "") != vid
+                    or (row.get("root") and os.path.normcase(str(row["root"])) != os.path.normcase(str(mc)))]
+            ident = _process_identity(pid)
+            rows.append({"pid": pid, "version": vid, "root": str(mc),
+                         "startedAt": int(time.time() * 1000), "log": log_path,
+                         "image": str(ident.get("image") or ""), "created": int(ident.get("created") or 0)})
+            _save_running(rows)
+        if log_path:
+            log(f"日志 {log_path}")
+            for tail in _tail_lines(log_path):
+                log(tail[:160])
+        last_played = st.get("lastPlayed")
+        if not isinstance(last_played, dict):
+            last_played = {}
+        last_played[instance_key(mc, vid)] = int(time.time() * 1000)
+        st["lastPlayed"] = last_played
+        try:
+            with open(settings_path(), "w", encoding="utf-8") as f:
+                json.dump(st, f, ensure_ascii=False, indent=2)
+        except Exception:
+            pass
+        return {"ok": True, "pid": pid,
+                "message": f"已启动 {vid}（Horizon），日志写入 {log_path}"}
+
+    stage(1, "检查游戏文件")
     try:
-        gaps = _version_file_gaps(version)["gaps"]
+        checked = _version_file_gaps(version)
+        gaps = checked["gaps"]
     except Exception:
         return {"ok": False, "errorCode": "FILE-VERIFY", "message": "无法验证实例文件，已停止启动。请检查版本配置和目录权限。"}
-    if gaps:
+    if gaps and auto_repair:
+        stage(1, "补全游戏文件")
+        def repair_progress(line: str) -> None:
+            pct, _, detail = line.partition("|")
+            if pct.isdigit():
+                stage(1, f"补全游戏文件 · {pct}%")
+        repaired = repair_version(vid, repair_progress, checked=checked)
+        if not repaired.get("ok"):
+            return repaired
+    elif gaps:
         summary = _gaps_summary(gaps)
         bits = []
         if summary["client"]:
@@ -3675,6 +3880,7 @@ def launch_version(vid: str, emit=None, *, java_once: str = "", offline: bool = 
                 "missingLibraries": summary["libraries"], "missingAssets": summary["assets"],
                 "missingClient": summary["client"],
                 "message": "缺少 " + "、".join(bits) + "，先补全文件再启动。"}
+    stage(1, "检查 Java 环境")
     tuning = _instance_tuning(st, vid, mc)
     mem_mb, java_path, extra_jvm = tuning.memory_mb, tuning.java_path, tuning.jvm
     java_path = java_once or java_path
@@ -3758,23 +3964,25 @@ def launch_version(vid: str, emit=None, *, java_once: str = "", offline: bool = 
         **_kw,
     )
 
-    stage(2, "组装启动参数")
+    stage(2, "启动 Minecraft")
     log(f"内存 {mem_mb} MB" + (f"，额外 JVM {extra_jvm}" if extra_jvm else "，无额外 JVM"))
     log(f"运行目录 {run_dir}")
     launcher = core.Launcher(version, options)
     if extra_jvm:
         log(f"JVM 参数 {extra_jvm}")
 
-    stage(3, "进程已启动，正在记录启动时间")
     proc = launcher.start()
+    stage(3, "等待游戏窗口")
     pid = int(getattr(proc, "pid", 0) or 0)
     _set_priority(pid, _extra["priority"])
     log(f"进程 PID {pid}")
     log_path = str(getattr(launcher, "log_path", "") or "")
     if pid:
         rows = [row for row in _prune_running() if str(row.get("version") or "") != vid or (row.get("root") and os.path.normcase(str(row["root"])) != os.path.normcase(str(mc)))]
+        ident = _process_identity(pid)
         rows.append({"pid": pid, "version": vid, "root": str(mc), "startedAt": int(time.time() * 1000),
-                     "log": log_path})
+                     "log": log_path, "image": str(ident.get("image") or ""),
+                     "created": int(ident.get("created") or 0)})
         _save_running(rows)
     if log_path:
         log(f"日志 {log_path}")
@@ -3874,15 +4082,22 @@ def fabric_api_versions(mc_version: str, project_id: str = "") -> dict:
     return {"ok": True, "versions": [item["version"] for item in items], "items": items}
 
 
-def loader_versions(mc_version: str, kind: str) -> dict:
+def loader_versions(mc_version: str, kind: str, *, force: bool = False) -> dict:
     if not mc_version:
         return {"ok": False, "message": "没有指定游戏版本。", "versions": []}
     kind = (kind or "vanilla").lower()
     if kind in ("vanilla", "原版"):
         return {"ok": True, "versions": []}
+    if kind == "horizon":
+        # Horizon 走官方 Launch API，运行时由安装阶段自己拉取并验签，这里只给出接口版本。
+        if str(mc_version) == "26.3":
+            return {"ok": True, "versions": ["0.1.1"], "recommended": "0.1.1"}
+        return {"ok": True, "versions": [], "recommended": ""}
     root = Path(os.getcwd())
     sys.path.insert(0, str(root))
     from ml2 import loaders
+    if kind == "forge":
+        return loaders.forge_catalog(mc_version, force=force)
     if not loaders.can_query_loader(mc_version, kind):
         return {"ok": True, "versions": [], "recommended": ""}
     # loaders.available_versions 第一次请求偶发空结果并会把空列表写进缓存，
@@ -3918,18 +4133,7 @@ def loader_versions(mc_version: str, kind: str) -> dict:
         uniq.sort(key=loaders._vkey, reverse=True)
     except Exception:
         uniq.sort(reverse=True)
-    # 推荐版：Forge 用 promos 的 recommended，其余取第一个非预发布版（和 loader_support 保持一致）。
-    rec = ""
-    if kind == "forge":
-        try:
-            promos = (loaders._get_json(loaders.FORGE_PROMOS, timeout=8) or {}).get("promos") or {}
-            rec = str(promos.get(f"{mc_version}-recommended") or "")
-        except Exception:
-            rec = ""
-        if rec not in uniq:
-            rec = ""
-    if not rec:
-        rec = next((v for v in uniq if not _pre_release(v)), "")
+    rec = next((v for v in uniq if not _pre_release(v)), "")
     return {"ok": True, "versions": uniq, "recommended": rec}
 
 
@@ -3937,7 +4141,7 @@ def _pre_release(v: str) -> bool:
     return bool(re.search(r"(alpha|beta|rc|pre|snapshot|dev|nightly)", v or "", re.I))
 
 
-def loader_support(mc_version: str) -> dict:
+def loader_support(mc_version: str, *, force: bool = False) -> dict:
     """一次查完四种加载器在某个 MC 版本下的可用构建。
 
     每种返回 {ok, versions(新→旧), recommended}：
@@ -3967,6 +4171,9 @@ def loader_support(mc_version: str) -> dict:
 
     def _probe(kind: str) -> None:
         try:
+            if kind == "forge":
+                kinds[kind] = loaders.forge_catalog(mc_version, force=force)
+                return
             if not loaders.loader_game_supported(mc_version, kind):
                 kinds[kind] = {"ok": True, "versions": [], "recommended": ""}
                 return
@@ -3980,19 +4187,9 @@ def loader_support(mc_version: str) -> dict:
                 rows = loaders._get_json(f"https://meta.quiltmc.org/v3/versions/loader/{mc_version}") or []
                 vs = _sorted((r.get("loader") or {}).get("version") for r in rows if isinstance(r, dict))
                 rec = _first_stable(vs)
-            elif kind == "neoforge":
+            else:  # neoforge
                 vs = _sorted(loaders._neoforge_versions_v2(mc_version))
                 rec = _first_stable(vs)
-            else:
-                vs = _sorted(loaders.list_forge(mc_version))
-                rec = ""
-                try:
-                    promos = (loaders._get_json(loaders.FORGE_PROMOS, timeout=8) or {}).get("promos") or {}
-                    rec = str(promos.get(f"{mc_version}-recommended") or "")
-                except Exception:
-                    rec = ""
-                if rec not in vs:
-                    rec = _first_stable(vs)
             kinds[kind] = {"ok": True, "versions": vs, "recommended": rec}
         except Exception as exc:  # noqa: BLE001
             code = getattr(exc, "code", 0)
@@ -4003,6 +4200,11 @@ def loader_support(mc_version: str) -> dict:
                                "versions": [], "recommended": ""}
 
     workers = []
+    # Horizon 不走外部查询接口：当前只适配 Minecraft 26.3，接口版本为 Launch API 0.1.1。
+    if str(mc_version) == "26.3":
+        kinds["horizon"] = {"ok": True, "versions": ["0.1.1"], "recommended": "0.1.1"}
+    else:
+        kinds["horizon"] = {"ok": True, "versions": [], "recommended": ""}
     for k in ("fabric", "forge", "neoforge", "quilt"):
         t = threading.Thread(target=_probe, args=(k,), daemon=True)
         t.start()
@@ -4078,397 +4280,225 @@ def _install_new_loader(mc: Path, base: str, kind: str, loader_version: str,
             csv.writer(stream).writerow([time.strftime("%Y-%m-%d %H:%M:%S"), str(stage), str(target)])
 
 
+def _download_loader_api(vid, api, selected, allow_number, progress):
+    """下载到缓存，实例创建成功后才复制到对应的 mods 目录。"""
+    from ml2 import core, loaders, net
+    project_id = api[0]
+    versions = loaders.api_mod_versions(project_id, vid)
+    if selected:
+        picked = next((v for v in versions if v.get("id") == selected), None)
+        if picked is None and allow_number:
+            picked = next((v for v in versions if v.get("version_number") == selected), None)
+    else:
+        picked = versions[0] if versions else None
+    if not picked:
+        raise RuntimeError("找不到所选的前置版本。")
+    files = picked.get("files") or []
+    file = next((f for f in files if f.get("primary")), files[0] if files else {})
+    name = str(file.get("filename") or "")
+    if not file.get("url") or not name.lower().endswith(".jar") or BAD_NAME_CHARS.search(name):
+        raise RuntimeError("没有可下载的前置文件。")
+    version_id = str(picked.get("id") or "")
+    if not version_id.isalnum():
+        raise ValueError("API 版本 ID 无效")
+    cache = core.user_dir() / "cache" / "loader-api" / project_id / version_id
+    cache.mkdir(parents=True, exist_ok=True)
+    dest = cache / name
+    sha1 = str((file.get("hashes") or {}).get("sha1") or "")
+    if sha1 and net.valid_file(dest, sha1):
+        return dest
+    with tempfile.TemporaryDirectory(prefix="download-", dir=cache) as temp:
+        saved = net.install_modrinth_version(picked, Path(temp), progress)
+        if not saved:
+            raise RuntimeError("Modrinth 没有返回可下载的文件。")
+        os.replace(saved[0], dest)
+    return dest
+
+
 def install_version(vid: str, loader: str = "vanilla", loader_version: str = "",
                     emit=None, with_prereq: bool = False,
                     prereq_version: str = "", custom_name: str = "", prereq_project: str = "") -> dict:
-    from ml2 import loaders
-    if loader not in ("vanilla", "原版", "") and not loaders.can_query_loader(vid, loader.lower()):
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import nullcontext
+    from ml2 import loaders, net
+    from ml2.install_progress import InstallProgress
+
+    loader = (loader or "vanilla").lower()
+    if loader == "原版":
+        loader = "vanilla"
+    if loader == "horizon":
+        if vid != "26.3":
+            raise RuntimeError("Horizon 目前只支持 Minecraft 26.3。")
+    elif loader != "vanilla" and not loaders.can_query_loader(vid, loader):
         raise RuntimeError(f"{vid} 不支持 {loader} 加载器。")
-    root = Path(os.getcwd())
-    sys.path.insert(0, str(root))
-    from ml2 import net
 
-    last = [-1]
-
-    def stage(pct: int, text: str) -> None:
-        """安装进度：百分比|文案；0 表示只更新文案，不动进度条。"""
-        if emit is None:
-            return
-        if pct > 0 and pct == last[0]:
-            return
-        if pct > 0:
-            last[0] = pct
-            # 只增不减：分母中途变化时不能让百分比往回跳（用户会看成「又从 0% 开始」）。
-            overall[0] = max(overall[0], float(pct))
-        emit(f"{pct}|{text}")
-
-    # 分步明细：任务管理面板用。@steps 声明步骤名，@step 更新单步，@stat 报速度/剩余文件。
-    # 步骤按这次安装真正要做的事生成：原版没有加载器行，没勾前置就没有前置行——
-    # 用户说的「不需要就不要写他」，所以不做那种摆一行「等待」占位的做法。
-    _loader = (loader or "vanilla").lower()
-    _LOADER_NAMES = {"forge": "Forge", "neoforge": "NeoForge", "fabric": "Fabric", "quilt": "Quilt"}
-    _loader_label = _LOADER_NAMES.get(_loader, (_loader.title() if _loader else "加载器"))
-    _inst_step = f"下载{_loader_label}安装文件"
-    _STEPS = ["获取版本信息", "下载依赖库", "下载游戏主文件", "下载资源文件"]
-    if _loader in ("forge", "neoforge"):
-        _STEPS.append(_inst_step)
-    if _loader != "vanilla":
-        _STEPS.append("安装加载器")
+    label = {"forge": "Forge", "neoforge": "NeoForge", "fabric": "Fabric",
+             "quilt": "Quilt", "horizon": "Horizon"}.get(loader, "")
     prereq = None
-    if with_prereq and _loader in ("fabric", "quilt"):
-        from ml2 import loaders
-        allowed_projects = loaders.API_MODS[_loader]
-        prereq = next((item for item in allowed_projects if item[0] == prereq_project), None) \
-            if prereq_project else allowed_projects[0]
+    if with_prereq and loader in ("fabric", "quilt"):
+        allowed = loaders.API_MODS[loader]
+        prereq = next((item for item in allowed if item[0] == prereq_project), None) if prereq_project else allowed[0]
         if prereq is None:
             return {"ok": False, "message": "这个 API 与所选加载器不兼容。"}
-    prereq_name = prereq[1] if prereq else ""
-    if prereq:
-        _STEPS.append(prereq_name)
-    _STEPS.append("写入实例配置")
-    _IDX = {name: i for i, name in enumerate(_STEPS)}
-    overall = [0.0]
-
-    def si(name: str) -> int:
-        return _IDX.get(name, -1)
-
-    def declare_steps() -> None:
-        if emit is not None:
-            emit("@steps|" + ";".join(_STEPS))
-
-    def step(i: int, state: int, pct: float = 0, text: str = "") -> None:
-        if i < 0:
-            return
-        if emit is not None:
-            emit(f"@step|{i}|{state}|{pct:.0f}|{text}")
-
-    def stat(speed: float, remain: int, current: str = "") -> None:
-        if emit is not None:
-            emit(f"@stat|{overall[0]:.2f}|{int(speed)}|{remain}|{current}")
-
-    def live(text: str) -> None:
-        """外部工具的原始输出，界面上放在进度条上面最右侧一行。"""
-        if emit is not None:
-            emit("@live|" + (text or "").replace("\n", " "))
-
-    def _mb(n: float) -> str:
-        return f"{n / 1048576:.1f} MB" if n >= 1048576 else f"{n / 1024:.0f} KB"
-
-    def _tail(info: dict) -> str:
-        """文件名 + 速度的详情尾巴。"""
-        parts = []
-        nm = str(info.get("name") or "")
-        if nm:
-            parts.append(nm if len(nm) <= 40 else nm[:18] + "…" + nm[-20:])
-        sp = float(info.get("speed") or 0)
-        if sp > 0:
-            parts.append(f"{_mb(sp)}/s")
-        return (" · " + " · ".join(parts)) if parts else ""
-
-    last_txt = [0.0]
-    last_bytes_t = [0.0, 0.0, 0.0]
-
-    def progress(phase: str, done: int, total: int, info: dict | None = None) -> None:
-        info = info or {}
-        total = max(int(total or 1), 1)
-        download_steps = ("下载依赖库", "下载游戏主文件", "下载资源文件")
-        if phase == "failed":
-            step(si(download_steps[done]), 3, text=str(info.get("message") or ""))
-            return
-        if phase == "bytes":
-            # 字节口径：总进度 = 已下字节 / 本次要下的总字节，不再按「几个文件下完了」算。
-            _net_step = int(info.get("step") or 0)
-            si_idx = si(download_steps[_net_step])
-            sp = float(info.get("steppct") or 0)
-            complete = bool(info.get("complete"))
-            allpct = 100.0 * done / total if total else 0.0
-            overall[0] = max(overall[0], 5.0 + 0.70 * allpct)
-            # 资源是几千个小文件，逐条往界面上发会把 UI 线程刷爆（用户会感觉「下载卡死了」）。
-            # 统一节流到 ~10 次/秒，只有阶段完成（sp>=99.5）时才强制发一次。
-            now_b = time.monotonic()
-            if not complete and now_b - last_bytes_t[_net_step] < 0.1:
-                return
-            last_bytes_t[_net_step] = now_b
-            step(si_idx, 2 if complete else 1, sp, "")
-            stat(float(info.get("speed") or 0), 0, str(info.get("name") or ""))
-            return
-        # 同一阶段内文字刷新节流到 ~8 次/秒（进度百分比变化照常发）
-        now = time.monotonic()
-        if phase in ("libraries", "assets") and done < total and now - last_txt[0] < 0.25:
-            return
-        last_txt[0] = now
-        pct_in = int(100 * done / total)
-        if phase == "libraries":
-            # 三块是并发跑的：每个阶段一开线程就先点亮自己的步骤，否则界面会一直显示「等待」，
-            # 让人以为下载是一段一段排队的。
-            step(si("下载依赖库"), 1, 100.0 * done / total if total else -1)
-            stage(0, f"下载依赖库 {done}/{total}（{pct_in}%）{_tail(info)}")
-            stat(float(info.get("speed") or 0), max(0, total - done), str(info.get("name") or ""))
-        elif phase == "client":
-            fs, fb = int(info.get("fsize") or 0), int(info.get("fbytes") or 0)
-            # 主文件是分段下载，不走 bytes 分支；这里单独推进它的步骤，否则会一直显示「等待」。
-            c = si("下载游戏主文件")
-            step(c, 1, 100.0 * fb / fs if fs else -1)
-            stage(0, "下载游戏主文件")
-        elif phase == "index":
-            step(si("下载资源文件"), 1, -1, "下载资源索引")
-            stage(0, "下载资源索引")
-        else:
-            step(si("下载资源文件"), 1, 100.0 * done / total if total else -1)
-            stage(0, f"下载资源文件 {done}/{total}（{pct_in}%）{_tail(info)}")
-            stat(float(info.get("speed") or 0), max(0, total - done), str(info.get("name") or ""))
-
-    declare_steps()
-    step(si("获取版本信息"), 1, -1)
-    stage(1, "检查安装目录")
-    st = load_settings()
-    mc = game_dir(st)
+    api_name = ("QFAPI / QSL" if prereq == loaders.QUILTED_API else prereq[1]) if prereq else ""
+    ui = InstallProgress(emit, label, api_name)
+    mc = game_dir(load_settings())
     versions_dir = mc / "versions"
-    try:
-        versions_dir.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix=".meow-install-", dir=versions_dir):
-            pass
-    except PermissionError:
-        return {"ok": False, "errorCode": "FILE-ACCESS",
-                "message": f"启动器无法写入安装目录：{versions_dir}。请选择其他安装目录。"}
-    stage(2, "获取版本清单")
-    step(si("获取版本信息"), 1, 30, "读取版本清单")
-    entry = next((v for v in net.mojang_versions() if str(v.get("id") or "") == vid), None)
-    if not entry:
-        raise RuntimeError(f"找不到 Mojang 版本 {vid}")
-    loader = (loader or "vanilla").lower()
     custom_name = str(custom_name or "").strip()
-
-    if custom_name:
-        if (not re.fullmatch(r'[^\\/:*?"<>|]+', custom_name) or custom_name.endswith(('.', ' '))
-                or custom_name in ('.', '..')):
+    expected = custom_name or {"horizon": f"{vid}-Horizon", "vanilla": vid}.get(loader, "")
+    def check_destination():
+        if loader == "horizon" and custom_name == vid:
+            return {"ok": False, "message": "请不要用原版版本号作为 Horizon 实例名称。"}
+        if custom_name and (not re.fullmatch(r'[^\\/:*?"<>|]+', custom_name)
+                            or custom_name.endswith(('.', ' ')) or custom_name in ('.', '..')):
             return {"ok": False, "message": "实例名称包含无效字符。"}
-        if (versions_dir / custom_name).exists():
-            return {"ok": False, "message": "实例名称与现有版本重复，请更换实例名称或选择其他游戏目录安装。"}
+        if expected and (versions_dir / expected).exists():
+            return {"ok": False, "conflict": expected,
+                    "message": f"已有同名实例「{expected}」，请更换名称或安装目录。"}
+        try:
+            versions_dir.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix=".meow-install-", dir=versions_dir):
+                pass
+        except PermissionError:
+            return {"ok": False, "errorCode": "FILE-ACCESS",
+                    "message": f"启动器无法写入安装目录：{versions_dir}。请选择其他安装目录。"}
 
-    # 这次安装会占用的实例文件夹名（Forge/NeoForge 由安装器决定，这里拿不到，只有装完才知道）。
-    lv = str(loader_version or "").strip()
-    if loader == "vanilla":
-        expected = vid
-    elif loader == "fabric":
-        expected = f"{vid}-Fabric_{lv}" if lv else ""
-    elif loader == "quilt":
-        expected = f"{vid}-Quilt_{lv}" if lv else ""
-    else:
-        expected = ""
-    swap_dir = None
-    if expected and loader == "vanilla":
-        target = versions_dir / expected
-        if target.exists():
-            if not custom_name:
-                # 文件夹已经占了：要求调用方换个实例名再来，绝不悄悄覆盖。
-                return {"ok": False, "conflict": expected,
-                        "message": f"已经有叫「{expected}」的实例文件夹，请换一个实例名称。"}
-            candidate = versions_dir / f"{expected}.meow-swap"
-            if candidate.exists():
-                candidate = versions_dir / f"{expected}.meow-swap-{int(time.time())}"
-            try:
-                os.rename(target, candidate)
-                swap_dir = candidate
-            except Exception as exc:  # noqa: BLE001
-                return {"ok": False, "message": f"同名实例文件夹挪不开：{exc}"}
+    ui.stage(1, ui.names["check"])
+    ui.step("check")
+    if error := check_destination():
+        ui.step("check", 3)
+        return error
+    ui.step("check", 2)
 
-    base_profile = versions_dir / vid / f"{vid}.json"
-    previous_base = base_profile.read_bytes() if loader != "vanilla" and base_profile.is_file() else None
+    with ui.phase("metadata", 3):
+        if loader == "horizon":
+            manifest = loaders.horizon_manifest()
+            metadata = json.loads(manifest.read_bytes())
+        else:
+            entry = next((v for v in net.mojang_versions() if v.get("id") == vid), None)
+            if not entry:
+                raise RuntimeError(f"找不到 Minecraft {vid} 的版本信息。")
+            metadata = net.mojang_version_json(str(entry["url"]))
+        if metadata.get("id") != vid:
+            raise RuntimeError("下载的版本信息与所选版本不符，请刷新版本列表后重试。")
 
-    _prefetch: dict = {}
-    _prefetch_th: threading.Thread | None = None
-    if _loader in ("forge", "neoforge"):
-        from ml2 import loaders as _loaders
+    def prepare_extras():
+        # 同一个版本只可能需要安装包或 API 其中一种。额外文件和基础游戏并行。
+        if prereq:
+            with ui.phase("api"):
+                return _download_loader_api(vid, prereq, prereq_version, not prereq_project,
+                                            lambda d, t: ui.file("api", d, t))
+        with ui.phase("package"):
+            for attempt in range(2):
+                try:
+                    package = loaders.prefetch_installer(
+                        vid, loader, loader_version or None, on_log=ui.log,
+                        on_progress=lambda d, t: ui.file("package", d, t))
+                    break
+                except Exception as exc:
+                    if attempt or loader == "horizon":
+                        raise
+                    ui.log(f"{label} 安装包首次下载失败：{exc}")
+                    ui.step("package", detail="正在重试")
+        if loader == "horizon":
+            with ui.phase("server"):
+                server = loaders.prefetch_horizon_server(mc, metadata, lambda d, t: ui.file("server", d, t))
+            return package, server
+        with ui.phase("dependencies"):
+            loaders._preseed_installer_libs(package, mc, ui.log)
 
-        def _prefetch_job() -> None:
-            try:
-                _jar = _loaders.prefetch_installer(
-                    vid, _loader, loader_version or None,
-                    on_log=lambda line: live((line or "").strip()),
-                    on_progress=lambda d, t: step(si(_inst_step), 1, (100.0 * d / t) if t else 0),
-                )
-                step(si(_inst_step), 2, 100)
-                # 安装器要用的 58 个 maven 库也在这里一起并发下好：原来要等 vanilla 装完
-                # 进安装器才逐个下，用户看到的就是「加载器的内容没有并发」。
-                _prefetch["jar"] = _jar
-                _loaders._preseed_installer_libs(_jar, mc, lambda line: live((line or "").strip()))
-            except BaseException as exc:  # noqa: BLE001
-                _prefetch["err"] = exc
-                live(f"[下载] {_loader_label} 安装文件失败：{exc}")
-
-        _prefetch_th = threading.Thread(target=_prefetch_job, daemon=True)
-        _prefetch_th.start()
-
-    # 与游戏文件并行准备所选 API，成功后再写进实例。
-    _prereq_th: threading.Thread | None = None
-    _prereq_box: dict = {}
-    if prereq:
-        project_id = prereq[0]
-
-        def _prereq_job() -> None:
-            try:
-                from ml2 import core as _core
-                versions = loaders.api_mod_versions(project_id, vid)
-                if prereq_version:
-                    # 旧版调用传版本号，新界面传 Modrinth 的唯一版本 ID。
-                    picked = next((v for v in versions if v.get("id") == prereq_version), None)
-                    if picked is None and not prereq_project:
-                        picked = next((v for v in versions if v.get("version_number") == prereq_version), None)
-                else:
-                    picked = versions[0] if versions else None
-                if picked is None:
-                    _prereq_box["note"] = f"，未找到所选的 {prereq_name} 版本"
-                    return
-
-                files = picked.get("files") or []
-                file = next((f for f in files if f.get("primary")), files[0] if files else {})
-                name = str(file.get("filename") or "")
-                if not file.get("url") or not name.lower().endswith(".jar") or BAD_NAME_CHARS.search(name):
-                    _prereq_box["note"] = f"，{prereq_name} 没有可下载的 JAR"
-                    return
-                version_id = str(picked.get("id") or "")
-                if not version_id.isalnum():
-                    raise ValueError("API 版本 ID 无效")
-                cache = _core.user_dir() / "cache" / "loader-api" / project_id / version_id
-                cache.mkdir(parents=True, exist_ok=True)
-                dest = cache / name
-                sha1 = str((file.get("hashes") or {}).get("sha1") or "")
-                cache_hit = False
-                if sha1 and dest.is_file():
-                    with dest.open("rb") as existing:
-                        cache_hit = hashlib.file_digest(existing, "sha1").hexdigest() == sha1.lower()
-                if not cache_hit:
-                    step(si(prereq_name), 1, 0, "正在下载")
-                    with tempfile.TemporaryDirectory(prefix="download-", dir=cache) as temp:
-                        saved = net.install_modrinth_version(
-                            picked, Path(temp),
-                            lambda done, total: step(si(prereq_name), 1, 100.0 * done / total if total else 0, "正在下载"),
-                        )
-                        if not saved:
-                            raise RuntimeError("Modrinth 没有返回可下载的文件。")
-                        os.replace(saved[0], dest)
-                _prereq_box["path"] = dest
-                _prereq_box["ver"] = picked.get("version_number") or ""
-            except Exception as exc:
-                _prereq_box["err"] = str(exc)
-
-        _prereq_th = threading.Thread(target=_prereq_job, daemon=True)
-        _prereq_th.start()
+    base = versions_dir / vid
+    base_profile = base / f"{vid}.json"
+    previous_base = base_profile.read_bytes() if loader not in ("vanilla", "horizon") and base_profile.is_file() else None
+    # 自定义原版名称时使用独立的临时目录，不移动同版本的既有实例和存档。
+    staged = loader == "vanilla" and custom_name and custom_name != vid
+    if staged:
+        base = Path(tempfile.mkdtemp(prefix=".meow-vanilla-", dir=versions_dir))
+        metadata = dict(metadata, id=base.name, clientVersion=vid)
 
     try:
-        step(si("获取版本信息"), 2, 100)
-        stage(5, "下载版本信息 JSON")
-        net.install_vanilla(mc, net.mojang_version_json(str(entry["url"])),
-                            on_log=lambda s: stage(0, s), on_progress=progress)
-        # 校验客户端 jar 真的在：`install_vanilla` 里 jar 下载失败只会记一条警告，
-        # 结果是任务显示「已安装」但实例打不开（用户报过：jar 被删后重装没补回来）。
-        _vj = net.mojang_version_json(str(entry["url"]))
-        _jar = versions_dir / vid / f"{vid}.jar"
-        _want = int(((_vj.get("downloads") or {}).get("client") or {}).get("size") or 0)
-        if not _jar.exists() or (_want and _jar.stat().st_size != _want):
-            raise RuntimeError(f"客户端 jar 不完整（{_jar.name}），请重试安装")
-        # 文件可能上次就下好了（本次没有真正下载），这几步不会收到进度；收尾时统一补成已完成，
-        # 否则会一直挂着「等待」（用户看到的「游戏主文件没有下载」）。
-        for _done_name in ("下载依赖库", "下载游戏主文件", "下载资源文件"):
-            step(si(_done_name), 2, 100)
-        if _prefetch_th is not None:
-            _prefetch_th.join()          # 安装器 jar 与资源/库是并发下的，这里等它收尾
-            if "err" in _prefetch:
-                live(f"[下载] {_loader_label} 安装文件没下成，安装器会自己再试一次")
-        result_id = vid
-        if loader != "vanilla":
-            from ml2 import loaders
-            waiting_for_installer = _loader in ("forge", "neoforge") and not _prefetch.get("jar")
-            if waiting_for_installer:
-                step(si(_inst_step), 1, -1)
-                stage(76, f"下载 {loader} 安装文件")
-            else:
-                step(si("安装加载器"), 1, -1)
-                stage(80, f"安装 {loader} 加载器")
-            # 安装器是个独立 Java 进程，跑几十秒到几分钟、不吐百分比：
-            # 后台线程跑它，主线程每 2 秒报一次「运行中」，别让任务看起来死了。
-            _box: dict = {}
+        guard = net.preserve_asset_index(mc, metadata) if loader == "horizon" else nullcontext()
+        with guard:
+            ui.stage(5, "检查本地文件")
+            extra = None
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                job = pool.submit(prepare_extras) if prereq or "package" in ui.names else None
+                net.install_vanilla(mc, metadata, on_log=ui.log, on_progress=ui.download,
+                                    preserve_profile=loader == "horizon")
+                jar = base / f"{base.name}.jar"
+                want = int(((metadata.get("downloads") or {}).get("client") or {}).get("size") or 0)
+                if not jar.is_file() or (want and jar.stat().st_size != want):
+                    raise RuntimeError("游戏主文件不完整，请重试安装。")
+                for part in ui.PARTS:
+                    ui.step(part, 2)
+                if job is not None:
+                    if not job.done():
+                        ui.stage(75, f"准备 {api_name or label} 安装文件")
+                    try:
+                        extra = job.result()
+                    except Exception as exc:
+                        if not prereq:
+                            raise
+                        ui.log(f"{api_name} 下载失败：{exc}")
 
-            def _run_loader() -> None:
-                def _log(line: str) -> None:
-                    # 原始输出照原样给界面（链接保留，方便对着日志检查），只在界面上截断显示。
-                    text = (line or "").strip()
-                    live(text)
-                    # 安装器自己会先下 jar、再跑 java：用它的日志前缀把这两步分开。
-                    if text.startswith("[下载]"):
-                        step(si(_inst_step), 1, -1)
-                        stage(78, f"下载 {loader} 安装文件")
-                    elif text.startswith("[安装]"):
-                        step(si(_inst_step), 2, 100)
-                        step(si("安装加载器"), 1, -1)
-                        stage(84, f"安装 {loader} 加载器")
-                try:
-                    _box["id"] = _install_new_loader(mc, vid, loader, loader_version,
-                                                     custom_name, _log)
-                except BaseException as exc:  # noqa: BLE001
-                    _box["err"] = exc
+            result_id = vid
+            if loader == "horizon":
+                from ml2 import horizon
+                package, server = extra
+                with ui.phase("install", 80):
+                    build = horizon.install_build(package, on_log=ui.log)
+                with ui.phase("resources", 85):
+                    horizon.prepare(build, mc, manifest, server, on_log=ui.log, on_progress=ui.resources)
+            elif loader != "vanilla":
+                with ui.phase("install", 80):
+                    result_id = _install_new_loader(mc, vid, loader, loader_version, custom_name, ui.log)
 
-            _th = threading.Thread(target=_run_loader, daemon=True)
-            _th.start()
-            _th.join()
-            if "err" in _box:
-                raise _box["err"]
-            result_id = _box.get("id") or vid
-            step(si(_inst_step), 2, 100)
-            step(si("安装加载器"), 2, 100)
-
-        prereq_note = ""
+        note = ""
         if prereq:
-            api_installed = False
-            try:
-                step(si(prereq_name), 1, 0, "正在写入实例")
-                stage(92, prereq_name)
-                if _prereq_th is not None:
-                    _prereq_th.join()
-                _err = _prereq_box.get("err")
-                _src = _prereq_box.get("path")
-                if _err:
-                    prereq_note = f"，{prereq_name} 安装失败：{_err}"
-                elif _src is None:
-                    prereq_note = str(_prereq_box.get("note") or f"，未安装 {prereq_name}")
-                else:
-                    _mc, _target, base = _mods_context(result_id)
-                    mods_dir = base / "mods"
-                    mods_dir.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(str(_src), str(mods_dir / _src.name))
-                    api_installed = True
-                    prereq_note = f"，已包含 {prereq_name} {_prereq_box.get('ver') or ''}".rstrip()
-            except Exception as exc:
-                prereq_note = f"，{prereq_name} 安装失败：{exc}"
+            if extra is not None:
+                try:
+                    with ui.phase("copy", 94):
+                        _, _, instance_dir = _mods_context(result_id)
+                        mods = instance_dir / "mods"
+                        mods.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(extra, mods / extra.name)
+                except Exception as exc:
+                    ui.log(f"{api_name} 写入失败：{exc}")
+                    note = f"，但未能安装 {api_name}，请在实例中补装。"
+            else:
+                ui.step("copy", 3, detail="未获取到文件")
+                note = f"，但未能下载 {api_name}，请在实例中补装。"
 
-            step(si(prereq_name), 2 if api_installed else 3, 100 if api_installed else 0,
-                 "" if api_installed else prereq_note.lstrip("，"))
-        step(si("写入实例配置"), 1, 0)
-
-        if custom_name and custom_name != result_id:
-            stage(98, f"改名为 {custom_name}")
-            renamed = rename_version(result_id, custom_name)
-            if not renamed.get("ok"):
-                raise RuntimeError(renamed.get("message") or "实例改名失败")
-            result_id = str(renamed.get("id") or custom_name)
-
-        step(si("写入实例配置"), 2, 100)
-        stage(100, f"已安装 {result_id}")
-        return {"ok": True, "message": f"已安装 {result_id}{prereq_note}", "version": result_id}
+        with ui.phase("instance", 98):
+            if loader == "horizon":
+                horizon.write_instance(mc, expected, build)
+                result_id = expected
+            elif staged:
+                profile = base / f"{base.name}.json"
+                profile.write_text(json.dumps(dict(metadata, id=custom_name), indent=2), encoding="utf-8")
+                profile.rename(base / f"{custom_name}.json")
+                jar.rename(base / f"{custom_name}.jar")
+                base.rename(versions_dir / custom_name)
+                result_id = custom_name
+            if not (versions_dir / result_id / f"{result_id}.json").is_file():
+                raise RuntimeError("未找到实例配置，请重试安装。")
+        if loader != "horizon":
+            with ui.phase("verify", 98):
+                _fill_install_gaps(mc, result_id, ui)
+        return {"ok": True, "message": f"已安装 {result_id}{note}", "version": result_id}
     finally:
         if previous_base is not None:
             restored = base_profile.with_suffix(".json.meow-restore")
             restored.write_bytes(previous_base)
             os.replace(restored, base_profile)
-        # 安装失败/改名失败都要把原来那个同名实例挪回去。
-        if swap_dir is not None:
-            restore = versions_dir / expected
-            if not restore.exists():
-                try:
-                    os.rename(swap_dir, restore)
-                except Exception:  # noqa: BLE001
-                    pass
+        if staged and base.exists():
+            archive = mc / ".meow-archive" / "vanilla-install"
+            archive.mkdir(parents=True, exist_ok=True)
+            target = archive / base.name
+            base.rename(target)
+            import csv
+            with (archive / "MOVES.csv").open("a", newline="", encoding="utf-8") as stream:
+                csv.writer(stream).writerow([time.strftime("%Y-%m-%d %H:%M:%S"), str(base), str(target)])
 
 
 def install_existing_loader(vid: str, kind: str, loader_version: str, api_project: str = "", api_version: str = "") -> dict:
@@ -4614,7 +4644,7 @@ def import_modpack(path: str, on_log=None) -> dict:
 
 def _install_online_pack(source: str, project_id: str, file_id: str = "", on_log=None) -> dict:
     log = on_log or (lambda _: None)
-    log("@phase|读取在线整合包版本")
+    log("@phase|获取整合包版本")
     st, net, _ = _pack_context()
     key = str(st.get("cfApiKey") or "") or None
     with tempfile.TemporaryDirectory(prefix="meow-pack-") as tmp:
@@ -4632,7 +4662,7 @@ def _install_online_pack(source: str, project_id: str, file_id: str = "", on_log
                 version = next((v for v in versions if v.get("version_type") == "release"),
                                versions[0] if versions else {})
             file_id = str(version.get("id") or file_id)
-            log("@phase|正在下载整合包索引文件")
+            log("@phase|下载整合包")
             saved = net.install_modrinth_version(version, dest)
             if not saved:
                 raise RuntimeError("这个 Modrinth 版本没有可下载的整合包。")
@@ -4648,7 +4678,7 @@ def _install_online_pack(source: str, project_id: str, file_id: str = "", on_log
             if not name.lower().endswith(".zip") or any(ch in name for ch in "/\\:"):
                 raise RuntimeError("这个 CurseForge 版本没有可安装的整合包 ZIP。")
             file_id = str(file.get("id") or file_id)
-            log("@phase|正在下载整合包索引文件")
+            log("@phase|下载整合包")
             archive = net.install_curseforge_file(file, dest)
         result = import_modpack(str(archive), log)
     result.update({"source": source, "kind": "modpack"})
@@ -5707,8 +5737,11 @@ def main(argv: list[str]) -> int:
         failure_stage = text
 
     def emit_import(text: str) -> None:
-        if not text.startswith("@target|"):
-            track_phase(text)
+        # 整合包会复用原版、加载器的安装器。普通日志不能覆盖整合包的当前阶段。
+        if text.startswith("@phase|"):
+            track_phase(text.partition("|")[2])
+        elif not text.startswith(("@target|", "@progress|")):
+            text = "@log|" + text
         if "--progress" in argv:
             _emit_json({"stage": text})
 
@@ -5823,7 +5856,8 @@ def main(argv: list[str]) -> int:
                 if java_arg < len(argv):
                     java_once = str(decode_json_arg(argv[java_arg]).get("javaPath") or "")
             print(json.dumps(action_result(launch_version(
-                vid, emit_stage, java_once=java_once, offline="--offline" in argv)),
+                vid, emit_stage, java_once=java_once, offline="--offline" in argv,
+                auto_repair="--auto-repair" in argv)),
                              ensure_ascii=False, separators=(",", ":")))
             return 0
         if "--java-install" in argv:
@@ -5864,10 +5898,14 @@ def main(argv: list[str]) -> int:
         if "--stop" in argv:
             idx = argv.index("--stop")
             arg = argv[idx + 1] if idx + 1 < len(argv) else ""
+            stop_root = ""
+            if "--stop-dir" in argv:
+                dir_idx = argv.index("--stop-dir")
+                stop_root = argv[dir_idx + 1] if dir_idx + 1 < len(argv) else ""
             if arg.isdigit():
-                print(json.dumps(stop_game(pid=int(arg)), ensure_ascii=False))
+                print(json.dumps(stop_game(pid=int(arg), root=stop_root), ensure_ascii=False))
             else:
-                print(json.dumps(stop_game(vid=arg), ensure_ascii=False))
+                print(json.dumps(stop_game(vid=arg, root=stop_root), ensure_ascii=False))
             return 0
         if "--java-scan" in argv:
             print(json.dumps(scan_java(), ensure_ascii=False))
@@ -6113,7 +6151,7 @@ def main(argv: list[str]) -> int:
             idx = argv.index("--loader-versions")
             mc_version = argv[idx + 1] if idx + 1 < len(argv) else ""
             kind = argv[idx + 2] if idx + 2 < len(argv) else "fabric"
-            print(json.dumps(loader_versions(mc_version, kind), ensure_ascii=False))
+            print(json.dumps(loader_versions(mc_version, kind, force="--force" in argv), ensure_ascii=False))
             return 0
         if "--fabric-api-versions" in argv:
             idx = argv.index("--fabric-api-versions")
@@ -6124,7 +6162,7 @@ def main(argv: list[str]) -> int:
         if "--loader-support" in argv:
             idx = argv.index("--loader-support")
             mc_version = argv[idx + 1] if idx + 1 < len(argv) else ""
-            print(json.dumps(loader_support(mc_version), ensure_ascii=False))
+            print(json.dumps(loader_support(mc_version, force="--force" in argv), ensure_ascii=False))
             return 0
         if "--install-version" in argv:
             idx = argv.index("--install-version")

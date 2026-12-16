@@ -16,12 +16,13 @@ import time
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable
 
 import ml2.version as _ver
 from ml2 import mcim
-from ml2.integrity import valid_file
+from ml2.integrity import atomic_copy, safe_child, valid_file
 
 UA = _ver.USER_AGENT
 MODRINTH = "https://api.modrinth.com/v2"
@@ -772,14 +773,42 @@ def _race_json(urls: list[str], timeout: int = 20):
     raise TimeoutError("元数据请求超时")
 
 
+def _proxy_for_url(url: str) -> str | None:
+    """按启动器下发的统一策略解析这个地址该走的代理（或 None = 直连）。
+
+    MEOW_PROXY_MODE=direct 由启动器「不使用代理」明确下发，优先级最高；
+    否则看 HTTP(S)_PROXY（自定义代理会写进环境变量；跟随系统时由 urllib 读取系统配置）；
+    NO_PROXY 仍按 urllib 的规则生效。所有网络入口都走这里，不允许隐式裸连。
+    """
+    mode = (os.environ.get("MEOW_PROXY_MODE") or "").strip().lower()
+    if mode == "direct":
+        return None
+    no_proxy = (os.environ.get("NO_PROXY") or os.environ.get("no_proxy") or "").strip()
+    if no_proxy == "*":
+        return None
+    parts = urllib.parse.urlsplit(url)
+    try:
+        if urllib.request.proxy_bypass(parts.netloc):
+            return None
+    except Exception:
+        pass
+    try:
+        proxies = urllib.request.getproxies()
+    except Exception:
+        proxies = {}
+    proxy = proxies.get(parts.scheme) or proxies.get("all")
+    return str(proxy).strip() or None
+
+
 def _open_url(url: str, timeout: int = 60, proxy: str | None = None):
     """打开 URL 返回 http 响应对象（自动跟 3xx 跳转）。
 
     国内访问 forgecdn 这类 CDN 时，DNS 会返回多个 IP，其中一部分握手就被 RST；
     urllib 在 TLS 阶段失败后不会换下一个 IP，所以这里逐 IP 重试握手。
     """
+    active_proxy = proxy if proxy else _proxy_for_url(url)
     for _ in range(6):
-        resp = _open_once(url, timeout, proxy)
+        resp = _open_once(url, timeout, active_proxy)
         if resp.status in (301, 302, 303, 307, 308):
             loc = resp.getheader("Location")
             if loc:
@@ -788,6 +817,7 @@ def _open_url(url: str, timeout: int = 60, proxy: str | None = None):
                 except Exception:
                     pass
                 url = urllib.parse.urljoin(url, loc)
+                active_proxy = proxy if proxy else _proxy_for_url(url)
                 continue
         return resp
     raise RuntimeError(f"重定向次数过多：{url}")
@@ -962,6 +992,8 @@ def _stream_to(url: str, dest: Path, on_progress: Callable[[int, int], None] | N
 def _stream_to_raw(url: str, dest: Path, on_progress: Callable[[int, int], None] | None = None,
                    proxy: str | None = None, *, verify: Callable[[Path], None] | None = None) -> Path:
     dest.parent.mkdir(parents=True, exist_ok=True)
+    if not proxy:
+        proxy = _proxy_for_url(url)
     if proxy:
         return _stream_to_proxy(url, dest, on_progress, proxy, verify=verify)
     # 先写 .part，下完再改名：失败 / 中断不会留下半截文件被当成「已下载」
@@ -1080,6 +1112,32 @@ def _probe_rate(url: str, window: float = 0.4, limit: int = 2 * 1024 * 1024) -> 
     got = [0]
     t0 = time.time()
     try:
+        if _proxy_for_url(url):
+            # 代理模式下不能用原生 socket 连目标（那等于绕过代理）；走统一的 _open_url。
+            req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "*/*",
+                                                       "Range": f"bytes=0-{limit - 1}"})
+            proxy = _proxy_for_url(url)
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
+            r = opener.open(req, timeout=max(3, int(window) + 4))
+            try:
+                if r.status not in (200, 206):
+                    return 0.0
+                t0 = time.time()
+                read = getattr(r, "read1", None) or r.read
+                while time.time() - t0 < window:
+                    chunk = read(_CHUNK)
+                    if not chunk:
+                        break
+                    got[0] += len(chunk)
+                    if got[0] >= limit:
+                        break
+            finally:
+                try:
+                    r.close()
+                except Exception:
+                    pass
+            dt = max(0.05, time.time() - t0)
+            return got[0] / dt
         u = _final_url(url)
         scheme, host, port, path = _split(u)
         conn = _connect(scheme, host, port, 3)
@@ -1191,21 +1249,41 @@ def _download_via_proxy(cands: list[str], dest: Path, on_progress, proxy: str,
     raise last or RuntimeError("下载失败")
 
 
+def github_candidates(url: str) -> tuple[str, ...]:
+    """与 WinUI UrlAccel 一致。只对明确的公开文件地址展开一次，保留原址兜底。"""
+    prefix = os.environ.get("MEOW_GITHUB_MIRROR", "").strip()
+    if not prefix:
+        return (url,)
+    try:
+        mirror = urllib.parse.urlsplit(prefix)
+        source = urllib.parse.urlsplit(url)
+        if (mirror.scheme not in ("http", "https") or not mirror.hostname or mirror.username is not None
+                or mirror.query or mirror.fragment or source.scheme != "https" or source.username is not None
+                or url.lower().startswith(prefix.lower())):
+            return (url,)
+        if ((source.hostname == "github.com" and "/releases/download/" in source.path)
+                or source.hostname in ("raw.githubusercontent.com", "objects.githubusercontent.com")):
+            return (prefix.rstrip("/") + "/" + url, url)
+    except ValueError:
+        pass
+    return (url,)
+
+
 def _download(url: str, dest: Path, on_progress: Callable[[int, int], None] | None = None, *,
-              sha1: str = "", size: int = 0, force_segments: bool = False,
+              sha1: str = "", sha256: str = "", size: int = 0, force_segments: bool = False,
               official_only: bool = False):
     # 校验放在落盘前，镜像文件损坏时可直接回退，不会先覆盖原文件。
     def verify(path: Path) -> None:
         if size > 0 and path.stat().st_size != size:
             raise RuntimeError(f"文件大小校验失败：{dest.name}")
-        if sha1:
-            with path.open("rb") as fh:
-                if hashlib.file_digest(fh, "sha1").hexdigest() != sha1.lower():
-                    raise RuntimeError(f"文件哈希校验失败：{dest.name}")
+        for algorithm, expected in (("sha1", sha1), ("sha256", sha256)):
+            if expected:
+                with path.open("rb") as fh:
+                    if hashlib.file_digest(fh, algorithm).hexdigest() != expected.lower():
+                        raise RuntimeError(f"文件哈希校验失败：{dest.name}")
 
-    parts = urllib.parse.urlsplit(url)
-    proxy = None if urllib.request.proxy_bypass(parts.netloc) else urllib.request.getproxies().get(parts.scheme)
-    ver = verify if sha1 or size > 0 else None
+    proxy = _proxy_for_url(url)
+    ver = verify if sha1 or sha256 or size > 0 else None
     if official_only:
         # 资源索引这类「必须和官方一致」的清单：BMCLAPI 的索引内容可能落后（实测 26.3 的
         # 34.json 有 86 个语言文件 hash 与官方不同），而且它压根没有 /assets/<id>.json 路径。
@@ -1597,20 +1675,12 @@ def install_curseforge_file(f: dict, dest_dir: Path,
     dest = dest_dir / name
     urls = cf_file_urls(f)
     errors: list[str] = []
+    # 与其它下载完全一致：先按启动器下发的统一代理策略走，不在这里裸直连，也不再猜本机端口。
     for url in urls:
         try:
-            return _download_via(url, dest, on_progress)
+            return _download(url, dest, on_progress)
         except Exception as e:
             errors.append(f"{url.split('/')[2]}: {e}")
-    proxy = _find_local_proxy()
-    if proxy:
-        if on_log:
-            on_log(f"[CurseForge] 直连失败，改走本机代理 {proxy}")
-        for url in urls:
-            try:
-                return _download_via(url, dest, on_progress, proxy=proxy)
-            except Exception as e:
-                errors.append(f"proxy {url.split('/')[2]}: {e}")
     raise RuntimeError("CurseForge 下载失败（" + "; ".join(errors[:3]) + "）")
 
 
@@ -1967,8 +2037,36 @@ def download_jobs_multi(jobs: list, on_bytes, on_file, procs: int | None = None,
     return failed[0]
 
 
+@contextmanager
+def preserve_asset_index(mc_dir: Path, metadata: dict):
+    """Horizon 需要固定版本的同名索引。准备完成或失败时恢复原版已有索引。"""
+    info = metadata.get("assetIndex") or {}
+    expected = info.get("sha1")
+    if not expected:
+        yield
+        return
+    path = safe_child(mc_dir / "assets/indexes", info["id"] + ".json")
+    if not path.is_file() or valid_file(path, expected):
+        yield
+        return
+    original = path.read_bytes()
+    digest = hashlib.sha1(original).hexdigest()
+    saved = safe_child(mc_dir / "assets/.meow-indexes", digest + ".json")
+    if not valid_file(saved, digest):
+        atomic_copy(path, saved)
+    if not valid_file(saved, digest):
+        raise RuntimeError("资源索引正在被其他任务更新，请稍后重试。")
+    try:
+        yield
+    finally:
+        # 别覆盖安装期间其他任务写入的新索引。
+        if valid_file(path, expected):
+            atomic_copy(saved, path)
+
+
 def install_vanilla(mc_dir: Path, version_json: dict, on_log: Callable[[str], None] | None = None,
-                    on_progress: Callable[[str, int, int], None] | None = None):
+                    on_progress: Callable[[str, int, int], None] | None = None, *,
+                    preserve_profile: bool = False):
     """Download libraries + client jar + assets index for a vanilla version.
 
     on_progress(phase, done, total, info)：phase 取 libraries/client/index/assets，
@@ -1989,25 +2087,26 @@ def install_vanilla(mc_dir: Path, version_json: dict, on_log: Callable[[str], No
     vid = version_json["id"]
     vdir = mc_dir / "versions" / vid
     vdir.mkdir(parents=True, exist_ok=True)
-    (vdir / f"{vid}.json").write_text(json.dumps(version_json, indent=2), encoding="utf-8")
-    log(f"[安装] {vid} 版本 JSON 已写入")
+    profile = vdir / f"{vid}.json"
+    if not (preserve_profile and profile.is_file()):
+        profile.write_text(json.dumps(version_json, indent=2), encoding="utf-8")
+        log(f"[安装] {vid} 版本 JSON 已写入")
 
     # 依赖库清单只依赖版本 JSON，和资源索引没有关系：先把它算出来，库和客户端 jar
     # 就能立刻开跑，不必为了等几百 KB 的索引把上百 MB 的下载全堵在后面。
     from ml2.core import Version
     _selected = list(Version(mc_dir, vid).selected_libraries())
 
-    # 先把资源索引拿到手，才能算出这次一共要下多少字节。
-    # 否则「先下完库和 jar（几 MB）→ 再把几百 MB 资源加进分母」会让总进度从 90% 掉回 10%，
-    # 用户看到的就是「一个下载里百分比反复从 0% 重来」。
+    # 已有索引时只盘点一次。索引缺失时先让游戏主文件和依赖库开跑。
     ai = version_json.get("assetIndex")
     asset_bytes = 0
     idx_path = None
     _index_ready = False
     if ai:
-        idx_path = mc_dir / "assets" / "indexes" / f"{ai['id']}.json"
+        idx_path = safe_child(mc_dir / "assets" / "indexes", f"{ai['id']}.json")
         try:
-            index_valid = valid_file(idx_path, str(ai.get("sha1") or ""), int(ai.get("size") or 0), quick=True) and isinstance(json.loads(idx_path.read_text(encoding="utf-8")).get("objects"), dict)
+            # 同一索引编号可能对应不同内容，不能仅凭文件大小判断。
+            index_valid = valid_file(idx_path, str(ai.get("sha1") or ""), int(ai.get("size") or 0)) and isinstance(json.loads(idx_path.read_text(encoding="utf-8")).get("objects"), dict)
         except (OSError, ValueError, AttributeError):
             index_valid = False
         _index_ready = bool(index_valid)
@@ -2028,11 +2127,13 @@ def install_vanilla(mc_dir: Path, version_json: dict, on_log: Callable[[str], No
 
     lib_bytes = sum(int(art.get("size") or 0) for art, _ in jobs)
     client = (version_json.get("downloads") or {}).get("client")
+    client_path = vdir / f"{vid}.jar"
     client_bytes = int((client or {}).get("size") or 0)
-    index_bytes = int((ai or {}).get("size") or 0) if ai else 0
-    # 资源索引还没到手时分母先按「库 + jar」算，索引到了在 _do_assets 里补上
-    # （总进度会跳一下，但库和 jar 那两路是立刻在跑的）。
-    total_box = [max(lib_bytes + client_bytes + index_bytes + asset_bytes, 1)]
+    need_client = client and not valid_file(client_path, str(client.get("sha1") or ""), client_bytes, quick=True)
+    if not need_client:
+        client_bytes = 0
+    # 只统计本次需要传输的文件。0 表示索引未就绪，不能用残缺的分母计算总进度。
+    total_box = [0 if ai and not _index_ready else max(lib_bytes + client_bytes + asset_bytes, 1)]
 
     # 三条线并发，各自只记自己已经下到多少；总进度 = 三块分别封顶后相加。
     # 直接用 meter.total 会把「重试/重复计入」的字节也算进去，出现「总进度 98% 但 jar 才 47%」。
@@ -2042,12 +2143,12 @@ def install_vanilla(mc_dir: Path, version_json: dict, on_log: Callable[[str], No
     asset_meter = ByteMeter()
 
     def overall_bytes() -> int:
-        return (index_bytes + min(lib_got[0], lib_bytes)
+        return (min(lib_got[0], lib_bytes)
                 + min(client_got[0], client_bytes)
                 + min(asset_got[0], asset_bytes))
 
     def breport(step_index: int, step_done: int, step_total: int, name: str = "", *, complete=False):
-        """按字节报总进度：分母从一开始就固定，进度只增不减。"""
+        """分项随下载更新，资源清单确定后再报告总量。"""
         # step_total 为 0 表示这一步这次没有文件要下（早就有了）——那就是 100%，不是 0%。
         info = {"name": name, "speed": meter.speed(), "step": step_index, "complete": complete,
                 "steppct": (100.0 * step_done / step_total) if step_total > 0 else 100.0}
@@ -2066,7 +2167,7 @@ def install_vanilla(mc_dir: Path, version_json: dict, on_log: Callable[[str], No
             report("libraries", total, total)
             breport(0, lib_bytes, lib_bytes, complete=True)
             return
-        report("libraries", 0, total, {"name": "准备下载"})
+        report("libraries", finished[0], total)
         breport(0, 0, lib_bytes)
 
         def _lib_bytes(delta: int) -> None:
@@ -2095,33 +2196,34 @@ def install_vanilla(mc_dir: Path, version_json: dict, on_log: Callable[[str], No
         breport(0, lib_bytes, lib_bytes, complete=True)
 
     def _do_client() -> None:
-        if not client:
+        if not need_client:
             breport(1, 0, 0, complete=True)
             return
-        report("client", 0, 1, {"name": "准备下载"})
-        dest = vdir / f"{vid}.jar"
-        if not valid_file(dest, str(client.get("sha1") or ""), client_bytes, quick=True):
-            csize = int(client.get("size") or 0)
-            fcb = meter.file_cb()
-            tick = [0.0]
+        report("client", 0, 1)
+        breport(1, 0, client_bytes)
+        dest = client_path
+        csize = int(client.get("size") or 0)
+        fcb = meter.file_cb()
+        tick = [0.0]
 
-            def client_cb(done, tot):
-                client_got[0] = min(int(done), int(tot or csize or done))
-                fcb(done, tot)
-                now = time.monotonic()
-                if now - tick[0] >= 0.25:
-                    tick[0] = now
-                    report("client", 0, 1, f"{vid}.jar", done, tot or csize)
-                    breport(1, done, tot or csize, f"{vid}.jar")
+        def client_cb(done, tot):
+            client_got[0] = min(int(done), int(tot or csize or done))
+            fcb(done, tot)
+            now = time.monotonic()
+            if now - tick[0] >= 0.25:
+                tick[0] = now
+                report("client", 0, 1, f"{vid}.jar", done, tot or csize)
+                breport(1, done, tot or csize, f"{vid}.jar")
 
-            try:
-                _download(client["url"], dest, client_cb, size=client_bytes, sha1=str(client.get("sha1") or ""))
-            except Exception:
-                # 2026-11-25 实测 piston-data 上的客户端 jar 会 404（blob does not exist），
-                # 换 BMCLAPI 直取同一个版本文件。它给的是同一份 jar，sha1 校验仍然生效。
-                log("[安装] 官方客户端 jar 下载失败，改走 BMCLAPI")
-                _download(f"{BMCLAPI}/version/{vid}/client", dest, client_cb,
-                          size=client_bytes, sha1=str(client.get("sha1") or ""))
+        try:
+            _download(client["url"], dest, client_cb, size=client_bytes, sha1=str(client.get("sha1") or ""))
+        except Exception:
+            # 2026-11-25 实测 piston-data 上的客户端 jar 会 404（blob does not exist），
+            # 换 BMCLAPI 直取同一个版本文件。它给的是同一份 jar，sha1 校验仍然生效。
+            log("[安装] 官方客户端 jar 下载失败，改走 BMCLAPI")
+            source_id = version_json.get('clientVersion') or vid
+            _download(f"{BMCLAPI}/version/{source_id}/client", dest, client_cb,
+                      size=client_bytes, sha1=str(client.get("sha1") or ""))
         client_got[0] = client_bytes
         breport(1, client_bytes, client_bytes, complete=True)
 
@@ -2130,20 +2232,28 @@ def install_vanilla(mc_dir: Path, version_json: dict, on_log: Callable[[str], No
         if not ai:
             breport(2, 0, 0, complete=True)
             return
-        report("assets", 0, 1, {"name": "统计资源文件"})
         if not _index_ready:
             # 索引不在本地：本线程先把索引下下来，库和客户端 jar 那边同时已经在跑。
             log(f"[安装] 下载资源索引 {ai['id']}")
-            _download(ai["url"], idx_path,
-                      lambda d, t: report("index", d, t, f"indexes/{ai['id']}.json"),
-                      sha1=str(ai.get("sha1") or ""), size=int(ai.get("size") or 0),
-                      official_only=True)
+            sha1 = str(ai.get("sha1") or "")
+            size = int(ai.get("size") or 0)
+            # Horizon 的准备工具需要固定的原始清单，保留按摘要缓存的副本供下次复用。
+            dest = safe_child(mc_dir / "assets" / ".meow-indexes", sha1 + ".json") if preserve_profile and sha1 else idx_path
+            if dest == idx_path or not valid_file(dest, sha1, size):
+                _download(ai["url"], dest,
+                          lambda d, t: report("index", d, t, f"indexes/{ai['id']}.json"),
+                          sha1=sha1, size=size, official_only=True)
+            if dest != idx_path:
+                atomic_copy(dest, idx_path)
             log(f"[安装] 资源索引 {ai['id']} 完成")
             _miss = assets_missing(mc_dir, ai["id"])
             log(f"[安装] 需要补 {len(_miss)} 个资源文件，开始统计大小")
             asset_bytes = sum(int(o.get("size") or 0) for o in _miss)
-            total_box[0] = max(lib_bytes + client_bytes + index_bytes + asset_bytes, 1)
-        if asset_bytes:
+            total_box[0] = max(lib_bytes + client_bytes + asset_bytes, 1)
+        else:
+            _miss = _missing_assets
+        if _miss:
+            report("assets", 0, len(_miss))
             breport(2, 0, asset_bytes)
 
         last_asset = [0]
@@ -2160,7 +2270,8 @@ def install_vanilla(mc_dir: Path, version_json: dict, on_log: Callable[[str], No
             report("assets", done, count, name)
             breport(2, asset_got[0], max(asset_bytes, 1), name)
 
-        _, failed = ensure_assets(mc_dir, ai["id"], on_log=on_log, meter=asset_meter, on_item=on_asset)
+        _, failed = ensure_assets(mc_dir, ai["id"], on_log=on_log, meter=asset_meter,
+                                  on_item=on_asset, missing=_miss)
         if failed:
             raise RuntimeError(f"{failed} 个游戏资源下载失败")
         asset_got[0] = asset_bytes
@@ -2179,7 +2290,7 @@ def install_vanilla(mc_dir: Path, version_json: dict, on_log: Callable[[str], No
                      for i, action in enumerate((_do_libs, _do_client, _do_assets))]
         for download in as_completed(downloads):
             download.result()
-    log("[安装] 完成")
+    log("[安装] 基础游戏文件已就绪")
 
 
 ASSET_BASE = "https://resources.download.minecraft.net"
@@ -2213,14 +2324,15 @@ def assets_missing(mc_dir: Path, index_id: str) -> list[dict]:
 def ensure_assets(mc_dir: Path, index_id: str, on_log: Callable[[str], None] | None = None,
                   workers: int | None = None,
                   on_item: Callable[[int, int, str], None] | None = None,
-                  meter: "ByteMeter | None" = None) -> tuple[int, int]:
+                  meter: "ByteMeter | None" = None, *, missing: list[dict] | None = None) -> tuple[int, int]:
     """下载缺失的资源对象（Minecraft 自己不会补，必须启动器下载）。返回 (下载数, 失败数)。
 
     on_item(done, total, name) 每完成一个资源回调一次（启动进度条用）。
     """
     log = on_log or (lambda s: None)
     mc_dir = Path(mc_dir)
-    missing = assets_missing(mc_dir, index_id)
+    if missing is None:
+        missing = assets_missing(mc_dir, index_id)
     if not missing:
         return (0, 0)
     total = len(missing)

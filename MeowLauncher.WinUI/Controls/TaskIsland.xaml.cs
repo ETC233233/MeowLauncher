@@ -85,13 +85,14 @@ public sealed partial class TaskIsland : UserControl
     private void Refresh()
     {
         if (!_hooked) return;
-        if (_primary is { IsActive: false } finished && finished.Status is "已完成" or "失败" && _celebrated.Add(finished.Id))
+        if (_primary is { IsActive: false, SilentCompletion: false } finished && finished.Status is "已完成" or "失败" && _celebrated.Add(finished.Id))
         {
             _holdUntil = DateTime.Now.AddMilliseconds(finished.Status == "失败" ? 6000 : 1600);
             _holdTimer.Interval = _holdUntil - DateTime.Now;
             _holdTimer.Stop(); _holdTimer.Start();
         }
-        var entries = TaskCenter.Entries.Select(e => new IslandActivity(e.Id, e.IsActive, e.Status is "已完成" or "失败")).ToList();
+        var entries = TaskCenter.Entries.Where(e => !e.SilentCompletion)
+            .Select(e => new IslandActivity(e.Id, e.IsActive, e.Status is "已完成" or "失败")).ToList();
         var id = IslandSelection.Choose(_primary?.Id, entries, false, DateTime.Now, _holdUntil);
         var selected = TaskCenter.Entries.FirstOrDefault(e => e.Id == id);
         if (!ReferenceEquals(selected, _primary))
@@ -108,6 +109,8 @@ public sealed partial class TaskIsland : UserControl
     private void UpdateCompact()
     {
         if (!_hooked) return;
+        // 属性通知可能先于任务列表刷新到达，静默结束时不闪一下成功状态。
+        if (_primary?.SilentCompletion == true) return;
         var primary = _primary;
         var active = primary?.IsActive == true;
         var failed = primary?.Status == "失败";
@@ -141,9 +144,8 @@ public sealed partial class TaskIsland : UserControl
 
     private static string Summary(TaskEntry entry)
     {
-        var phase = entry.IsActive
-            ? entry.Steps.FirstOrDefault(s => s.SpinnerVisibility == Visibility.Visible)?.Title ?? entry.Detail
-            : entry.Status;
+        // 并行下载的子步骤可能同时活跃，主阶段与任务卡保持一致。
+        var phase = entry.IsActive ? entry.Detail : entry.Status;
         if (string.IsNullOrWhiteSpace(phase)) phase = "正在准备…";
         return $"{Views.TaskVisuals.DisplayTitle(entry.Title)} · {phase}";
     }

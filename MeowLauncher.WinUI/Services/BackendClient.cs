@@ -180,7 +180,7 @@ public sealed partial class BackendClient
             return new BackendResult(false, "没有选择要启动的版本。");
         }
 
-        var arguments = $"--launch \"{versionId}\"" + (progress is null ? "" : " --progress");
+        var arguments = $"--launch \"{versionId}\" --auto-repair" + (progress is null ? "" : " --progress");
         if (!NetworkAvailability.CanStartRequest) arguments += " --offline";
         if (javaOnce is not null)
             arguments += " --java-once " + Convert.ToBase64String(
@@ -756,6 +756,72 @@ public sealed partial class BackendClient
         catch (JsonException ex)
         {
             return new BackendResult(false, $"解析版本代号结果失败：{ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// 不启动 Python，直接在进程内读版本清单的磁盘缓存。
+    /// 冷启动后第一次拉起 Python 子进程可能被系统扫描拖慢好几秒，先用这份缓存把列表画出来。
+    /// 缓存尚无内容或读不出来时返回 null，由调用方回退到 --mojang-versions --cache-only。
+    /// </summary>
+    public MojangVersionsResult? GetCachedMojangVersionsFromDisk()
+    {
+        var traceSw = Stopwatch.StartNew();
+        try
+        {
+            var baseDir = Environment.GetEnvironmentVariable("APPDATA");
+            if (string.IsNullOrWhiteSpace(baseDir)) return null;
+            var path = Path.Combine(baseDir, "MeowLauncher", "cache", "mojang_versions.json");
+            if (!File.Exists(path)) return null;
+            var rows = JsonSerializer.Deserialize<List<CachedMojangVersion>>(File.ReadAllText(path), JsonOptions);
+            if (rows is not { Count: > 0 }) return null;
+            var versions = new List<MojangVersionInfo>(rows.Count);
+            foreach (var row in rows)
+            {
+                if (string.IsNullOrEmpty(row.Id)) continue;
+                versions.Add(new MojangVersionInfo
+                {
+                    Id = row.Id,
+                    Type = row.Type ?? "",
+                    ReleaseTime = row.ReleaseTime ?? "",
+                });
+            }
+            if (versions.Count == 0) return null;
+            DebugTimeline.Mark($"版本清单磁盘缓存: 直接读取完成 versions={versions.Count} 用时={traceSw.ElapsedMilliseconds}ms");
+            return new MojangVersionsResult { Ok = true, Versions = versions };
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Read cached mojang versions failed: {ex.Message}");
+            return null;
+        }
+    }
+
+    private sealed class CachedMojangVersion
+    {
+        public string? Id { get; set; }
+        public string? Type { get; set; }
+        public string? ReleaseTime { get; set; }
+    }
+
+    /// <summary>只读本地缓存里的版本清单，不发网络请求；首次安装没有缓存时 Versions 为空。</summary>
+    public async Task<MojangVersionsResult?> GetCachedMojangVersionsAsync()
+    {
+        var traceSw = System.Diagnostics.Stopwatch.StartNew();
+        DebugTimeline.Mark("版本清单缓存: RunAsync(--mojang-versions --cache-only) 开始");
+        var result = await RunAsync("--mojang-versions --cache-only", TimeSpan.FromSeconds(15));
+        DebugTimeline.Mark($"版本清单缓存: RunAsync 返回 success={result.Success} 用时={traceSw.ElapsedMilliseconds}ms");
+        if (!result.Success) return null;
+
+        try
+        {
+            var versions = JsonSerializer.Deserialize<MojangVersionsResult>(result.Output.Trim(), JsonOptions);
+            DebugTimeline.Mark($"版本清单缓存: 解析完成 ok={versions?.Ok} versions={versions?.Versions?.Count ?? 0} 总用时={traceSw.ElapsedMilliseconds}ms");
+            return versions;
+        }
+        catch (JsonException)
+        {
+            return null;
         }
     }
 
@@ -1381,12 +1447,13 @@ public sealed partial class BackendClient
     }
 
     /// <summary>只查一个加载器（界面里各加载器独立请求、独立超时）。ok=false 表示查询失败，不等于不支持。</summary>
-    public async Task<LoaderKindInfo> GetLoaderKindAsync(string mcVersion, string kind)
+    public async Task<LoaderKindInfo> GetLoaderKindAsync(string mcVersion, string kind, bool force = false)
     {
         if (string.IsNullOrWhiteSpace(mcVersion) || string.IsNullOrWhiteSpace(kind))
             return new LoaderKindInfo(false, "没有指定版本。", Array.Empty<string>(), "");
         if (!LoaderCompatibility.CanQuery(mcVersion, kind)) return new LoaderKindInfo(true, "", Array.Empty<string>(), "");
-        var result = await RunAsync($"--loader-versions \"{mcVersion}\" {kind}", TimeSpan.FromSeconds(20));
+        var refresh = force && kind == "forge" ? " --force" : "";
+        var result = await RunAsync($"--loader-versions \"{mcVersion}\" {kind}{refresh}", TimeSpan.FromSeconds(20));
         if (!result.Success)
             return new LoaderKindInfo(false, string.IsNullOrWhiteSpace(result.Error) ? "后台没有响应。" : result.Error,
                 Array.Empty<string>(), "");
@@ -1549,13 +1616,14 @@ public sealed partial class BackendClient
         }
     }
 
-    /// <summary>结束游戏：传 pid 精确结束某个进程，不传则按实例名结束。</summary>
-    public async Task<BackendResult> StopGameAsync(int pid = 0, string versionId = "")
+    /// <summary>结束游戏：传 pid 精确结束某个进程，不传则按实例名 + 游戏目录结束。</summary>
+    public async Task<BackendResult> StopGameAsync(int pid = 0, string versionId = "", string gameRoot = "")
     {
         if (pid <= 0 && string.IsNullOrWhiteSpace(versionId))
             return new BackendResult(false, "没有指定要结束的游戏。");
         var arg = pid > 0 ? pid.ToString() : $"\"{versionId}\"";
-        var result = await RunAsync($"--stop {arg}", TimeSpan.FromSeconds(30));
+        var dirArg = string.IsNullOrWhiteSpace(gameRoot) ? "" : $" --stop-dir \"{gameRoot}\"";
+        var result = await RunAsync($"--stop {arg}{dirArg}", TimeSpan.FromSeconds(30), gameDir: gameRoot);
         return ParseActionResult(result);
     }
 
@@ -1728,7 +1796,9 @@ public sealed partial class BackendClient
             }
             var path = root.TryGetProperty("path", out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() ?? "" : "";
             var loader = root.TryGetProperty("loader", out var l) && l.ValueKind == JsonValueKind.String ? l.GetString() ?? "" : "";
-            return new BackendResult(ok, message) { Version = version, NeedJava = needJava, Failure = failure,
+            var pid = root.TryGetProperty("pid", out var processId) && processId.ValueKind == JsonValueKind.Number
+                && processId.TryGetInt32(out var id) ? id : 0;
+            return new BackendResult(ok, message) { Version = version, NeedJava = needJava, Failure = failure, Pid = pid,
                 InstancePath = path, Loader = loader };
         }
         catch (Exception ex)
@@ -1875,7 +1945,10 @@ public sealed partial class BackendClient
                     var stage = TryReadStage(trimmed);
                     if (stage is not null)
                     {
-                        onStage(stage);
+                        // 安装器输出已经写入操作日志，不把命令行、文件路径等转发给页面。
+                        if (!stage.StartsWith("@log|", StringComparison.Ordinal) &&
+                            !stage.StartsWith("@live|", StringComparison.Ordinal))
+                            onStage(stage);
                         continue;
                     }
                     stdoutBuilder.AppendLine(trimmed);
@@ -2333,6 +2406,7 @@ public sealed record DependencyVersionOption(string Id, string Label);
 
 public sealed record BackendResult(bool Ok, string Message)
 {
+    public int Pid { get; init; }
     public string InstancePath { get; init; } = "";
     public string Loader { get; init; } = "";
     public FailureInfo? Failure { get; init; }

@@ -5,6 +5,7 @@ import time
 import uuid
 import base64
 import json
+from concurrent.futures import ThreadPoolExecutor
 from ml2 import auth
 
 
@@ -50,10 +51,13 @@ def from_msa(msa: dict, client_id: str, previous: dict | None = None) -> dict:
 
 def _profile(record: dict) -> dict:
     token = record["access_token"]
-    owned = auth.entitlements(token)
-    if not isinstance(owned, list) or not any(name in ("game_minecraft", "product_minecraft") for name in owned):
-        raise SessionError("该账户未返回 Minecraft Java Edition 所有权，请确认购买或订阅状态。", "AUTH-NO-OWNERSHIP")
-    profile = auth.minecraft_profile(token)
+    # 两个只读接口使用同一枚令牌，互不依赖。两项均须通过，仍优先报告所有权错误。
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(auth.minecraft_profile, token)
+        owned = auth.entitlements(token)
+        if not isinstance(owned, list) or not any(name in ("game_minecraft", "product_minecraft") for name in owned):
+            raise SessionError("该账户未返回 Minecraft Java Edition 所有权，请确认购买或订阅状态。", "AUTH-NO-OWNERSHIP")
+        profile = pending.result()
     try:
         player_uuid = uuid.UUID(str(profile.get("id") or "")).hex
     except ValueError as exc:

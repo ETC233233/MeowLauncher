@@ -151,7 +151,7 @@ def install_archive(pack_path: Path, mc_dir: Path, *, instance_name: str | None 
                     cf_key: str | None = None, on_log=print, on_progress=None) -> dict:
     """先在临时目录完成解包和依赖检查，再发布新实例。"""
     version_root = mc_dir / "versions"
-    on_log("@phase|正在准备下载内容")
+    on_log("@phase|读取整合包清单")
     with zipfile.ZipFile(pack_path) as archive:
         if "modrinth.index.json" in archive.namelist():
             index = json.loads(archive.read("modrinth.index.json").decode("utf-8-sig"))
@@ -170,7 +170,7 @@ def install_archive(pack_path: Path, mc_dir: Path, *, instance_name: str | None 
                 and not re.fullmatch(version_pattern, info["loader_version"])):
             raise PackError("整合包的游戏版本或加载器版本无效。")
 
-        on_log("@phase|准备整合包安装目录")
+        on_log("@phase|准备安装目录")
         version_root.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix=".meow-pack-", dir=version_root) as workspace:
             stage = Path(workspace) / "instance"
@@ -193,10 +193,10 @@ def install_archive(pack_path: Path, mc_dir: Path, *, instance_name: str | None 
                 _apply_overrides(archive, stage, "client-overrides")
             else:
                 required = [file for file in index.get("files") or [] if file.get("required", True)]
-                on_log("@phase|下载整合包文件")
+                if required:
+                    on_log("@phase|下载整合包文件")
                 for i, file in enumerate(required, 1):
                     project_id, file_id = int(file["projectID"]), int(file["fileID"])
-                    on_log(f"正在下载整合包文件 {i}/{len(required)}")
                     meta = net.cf_mod_file(project_id, file_id, cf_key)
                     if int(meta.get("id") or 0) != file_id:
                         raise PackError(f"找不到必需的 CurseForge 文件 {file_id}。")
@@ -216,7 +216,7 @@ def install_archive(pack_path: Path, mc_dir: Path, *, instance_name: str | None 
                 vid = f"{base_name}-{index_suffix}"
                 index_suffix += 1
             target = version_root / vid
-            on_log("@phase|写入整合包实例")
+            on_log("@phase|保存实例")
             _write_version_json(stage, vid, info, parent)
             (stage / "options.txt").touch(exist_ok=True)
             os.rename(stage, target)

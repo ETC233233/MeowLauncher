@@ -6,14 +6,12 @@ namespace MeowLauncher.WinUI.Services;
 /// <summary>
 /// 大版本的官方中文代号（1.21 → 棘巧试炼 …），数据来自 MC 百科，由后端抓取后缓存在
 /// %LOCALAPPDATA%\MeowLauncher.WinUI\version-names.json。读取只碰这个小文件，抓取在后台进程里做，
-/// 缓存超过 7 天才刷新；读不到 / 抓不到就返回 null，调用方退回自带的硬编码表。
+/// 刷新周期由后端按最新正式版决定，读不到时调用方使用内置名称。
 /// </summary>
 public static class VersionNames
 {
-    private static readonly TimeSpan MaxAge = TimeSpan.FromDays(7);
     private static readonly Regex MajorOnly = new(@"^\d+\.\d+$", RegexOptions.Compiled);
     private static Dictionary<string, string> _names = new(StringComparer.Ordinal);
-    private static DateTimeOffset _fetched = DateTimeOffset.MinValue;
     private static bool _loaded;
     private static int _refreshStarted;
 
@@ -54,12 +52,8 @@ public static class VersionNames
                     if (text.Length > 0) names[item.Name] = text;
                 }
             }
-            var fetched = root.TryGetProperty("fetched", out var f) && f.TryGetInt64(out var epoch)
-                ? DateTimeOffset.FromUnixTimeSeconds(epoch)
-                : DateTimeOffset.MinValue;
             var changed = names.Count != _names.Count || names.Any(kv => !_names.TryGetValue(kv.Key, out var old) || old != kv.Value);
             _names = names;
-            _fetched = fetched;
             return changed;
         }
         catch
@@ -68,27 +62,27 @@ public static class VersionNames
         }
     }
 
-    /// <summary>缓存没有或超过 7 天才在后台抓一次；整个应用进程里最多触发一次。</summary>
-    public static void RefreshInBackground()
+    /// <summary>版本清单更新后检查代号，同一时间只发起一个后台请求。</summary>
+    public static void RefreshInBackground(bool force = false)
     {
         if (!_loaded)
         {
             _loaded = true;
             Reload();
         }
-        if (_names.Count > 0 && DateTimeOffset.UtcNow - _fetched < MaxAge) return;
         if (Interlocked.Exchange(ref _refreshStarted, 1) == 1) return;
         _ = Task.Run(async () =>
         {
             try
             {
-                var result = await App.Backend.RefreshVersionNamesAsync();
+                var result = await App.Backend.RefreshVersionNamesAsync(force);
                 if (result.Ok && Reload()) Changed?.Invoke();
             }
             catch
             {
                 // 抓不到就算了：左栏继续用硬编码表
             }
+            finally { Interlocked.Exchange(ref _refreshStarted, 0); }
         });
     }
 }

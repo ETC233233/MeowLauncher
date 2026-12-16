@@ -17,6 +17,7 @@ from ml2 import net
 URL = "https://www.mcmod.cn/class/version/1.html"
 MAX_BYTES = 40 * 1024 * 1024
 MAX_AGE_SECONDS = 7 * 24 * 3600
+MISSING_NAME_RETRY = 24 * 3600
 
 _VER_RE = re.compile(r"^\d+\.\d+(?:\.\d+)?$")
 _TAG_RE = re.compile(r"<[^>]+>")
@@ -86,19 +87,27 @@ def _read_all(url: str, timeout: int = 30) -> str:
             pass
 
 
-def is_fresh(path: Path | None = None) -> bool:
+def is_fresh(path: Path | None = None, latest: str = "") -> bool:
     p = path or cache_path()
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
-        return time.time() - float(data.get("fetched", 0)) < MAX_AGE_SECONDS and bool(data.get("versions"))
+        names = data.get("versions") or {}
+        age = time.time() - float(data.get("fetched", 0))
+        if not names or not 0 <= age < MAX_AGE_SECONDS:
+            return False
+        if latest and not names.get(latest, {}).get("codename"):
+            return data.get("checkedMajor") == latest and age < MISSING_NAME_RETRY
+        return True
     except Exception:
         return False
 
 
 def refresh(force: bool = False) -> dict:
-    """缓存新鲜（7 天内）就什么都不做；否则抓一次并原子写盘。失败不动旧缓存。"""
+    """以已知最新正式版判断是否缺名。新大版本立即查，仍未收录时每天重试。"""
     path = cache_path()
-    if not force and is_fresh(path):
+    latest = next((".".join(v["id"].split(".")[:2]) for v in net.mojang_versions(cache_only=True)
+                   if isinstance(v, dict) and v.get("type") == "release" and _VER_RE.fullmatch(str(v.get("id") or ""))), "")
+    if not force and is_fresh(path, latest):
         return {"ok": True, "refreshed": False, "message": "缓存仍然新鲜"}
     try:
         versions = parse(_read_all(URL))
@@ -106,7 +115,15 @@ def refresh(force: bool = False) -> dict:
         return {"ok": False, "refreshed": False, "message": f"抓取失败：{e}"}
     if not any(v.get("codename") for v in versions.values()):
         return {"ok": False, "refreshed": False, "message": "页面解析不出任何代号，保留旧缓存"}
-    payload = {"fetched": int(time.time()), "source": URL, "versions": versions}
+    # 上游偶尔只返回部分版本，不让空值覆盖已经确认的代号。
+    try:
+        old = json.loads(path.read_text(encoding="utf-8"))["versions"]
+        for ver, item in old.items():
+            if isinstance(item, dict) and item.get("codename") and not versions.get(ver, {}).get("codename"):
+                versions.setdefault(ver, item)["codename"] = item["codename"]
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        pass
+    payload = {"fetched": int(time.time()), "checkedMajor": latest, "source": URL, "versions": versions}
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".json.tmp")

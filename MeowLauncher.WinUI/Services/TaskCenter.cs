@@ -336,19 +336,24 @@ public static class TaskCenter
         return TaskKind.Other;
     }
 
-    public static void Complete(TaskEntry entry, string detail)
+    public static void Complete(TaskEntry entry, string detail, bool silent = false)
     {
         if (Finished.Contains(entry.Id)) return;
         Finished.Add(entry.Id);
+        entry.SilentCompletion = silent;
         ResetDownloadStats(entry);
         entry.Status = "已完成";
         entry.Detail = detail;
         entry.IsIndeterminate = false;
         entry.Progress = 100;
         TraceFor(entry.Id)?.Finish(true);
-        foreach (var step in entry.Steps) { step.State = TaskStepState.Done; step.Pct = 100; }
+        foreach (var step in entry.Steps.Where(s => s.State != TaskStepState.Failed))
+        {
+            step.State = TaskStepState.Done;
+            step.Pct = 100;
+        }
         Notify();
-        RaiseTaskResult(entry, succeeded: true);
+        if (!silent) RaiseTaskResult(entry, succeeded: true);
     }
 
     public static void Fail(TaskEntry entry, string detail, FailureInfo? failure = null)
@@ -710,10 +715,11 @@ public static class TaskCenter
         if (expired.Length > 0) NotificationsChanged?.Invoke(null, EventArgs.Empty);
     }
 
-    private static bool LaunchHandedOff(string? detail)
+    internal static bool LaunchHandedOff(string? detail)
     {
         var text = detail ?? "";
-        return text.Contains("进程已启动", StringComparison.Ordinal)
+        return text is "等待游戏窗口" or "运行中"
+               || text.Contains("进程已启动", StringComparison.Ordinal)
                || text.Contains("正在记录启动时间", StringComparison.Ordinal)
                || text.Contains("已记录启动时间", StringComparison.Ordinal);
     }

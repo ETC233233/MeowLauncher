@@ -89,6 +89,7 @@ public sealed partial class DownloadPage : Page, IPageSearchFilter
     private static readonly Dictionary<string, string> _selKeyByCat = new(StringComparer.Ordinal);
 
     private bool _loading;
+    private bool _silentRefreshing;
     private string _query = "";
     private ISubPageHost? _host;
 
@@ -124,12 +125,13 @@ public sealed partial class DownloadPage : Page, IPageSearchFilter
 
     public DownloadPage()
     {
+        DebugTimeline.Mark("DownloadPage ctor 开始");
         InitializeComponent();
+        DebugTimeline.Mark("DownloadPage ctor: InitializeComponent 完成");
 
         Loaded += (_, _) =>
         {
             VersionNames.Changed += OnVersionNamesChanged;
-            VersionNames.RefreshInBackground();
         };
         Unloaded += (_, _) => VersionNames.Changed -= OnVersionNamesChanged;
         Loaded += (_, _) => _ = LoadAsync();
@@ -139,8 +141,13 @@ public sealed partial class DownloadPage : Page, IPageSearchFilter
             if (NavList.ItemsSource is null) NavList.ItemsSource = _navItems;
             if (VersionList.ItemsSource is null) VersionList.ItemsSource = _rowItems;
         };
-        Loaded += (_, _) => ApplyCompact(App.MainWindow?.IsCompact ?? false);
+        Loaded += (_, _) =>
+        {
+            DebugTimeline.Mark("DownloadPage Loaded 触发");
+            ApplyCompact(App.MainWindow?.IsCompact ?? false);
+        };
         if (App.MainWindow is { } shell) shell.CompactChanged += (_, _) => ApplyCompact(shell.IsCompact);
+        DebugTimeline.Mark("DownloadPage ctor 完成");
     }
 
     /// <summary>后台抓到了新的代号：重建左栏分组，保留当前选中项和列表滚动。</summary>
@@ -176,12 +183,46 @@ public sealed partial class DownloadPage : Page, IPageSearchFilter
     {
         if (_loading) return;
         _loading = true;
+        var traceSw = System.Diagnostics.Stopwatch.StartNew();
+        DebugTimeline.Mark($"LoadAsync 开始 force={force} 已有条目={_all.Count}");
         // 已经有列表时重进页面不再切回整页 Loading：只把状态条文字换掉，
         // 否则每次进来都像「页面重新刷新了一遍」。
         if (_all.Count == 0) SetState(PageState.Loading);
+        var startSilentRefresh = false;
         try
         {
+            if (!force && _all.Count > 0)
+            {
+                DebugTimeline.Mark("LoadAsync: 已有列表，直接复用");
+                return;
+            }
+            if (!force)
+            {
+                // 先用本地缓存把列表画出来：冷启动后第一次联网拉清单、甚至第一次拉起
+                // Python 子进程都可能要好几秒，不能让整页跟着白等。
+                // 直接读磁盘上那份 JSON，不启动子进程；读不出来再退回 --cache-only 子进程。
+                var diskCached = App.Backend.GetCachedMojangVersionsFromDisk();
+                DebugTimeline.Mark($"LoadAsync: 磁盘缓存清单返回 ok={diskCached?.Ok} versions={diskCached?.Versions?.Count ?? 0} 用时={traceSw.ElapsedMilliseconds}ms");
+                var cached = diskCached is { Ok: true, Versions.Count: > 0 }
+                    ? diskCached
+                    : await App.Backend.GetCachedMojangVersionsAsync();
+                DebugTimeline.Mark($"LoadAsync: 缓存清单返回 ok={cached?.Ok} versions={cached?.Versions?.Count ?? 0} 用时={traceSw.ElapsedMilliseconds}ms");
+                if (cached is { Ok: true, Versions.Count: > 0 })
+                {
+                    _all.Clear();
+                    _all.AddRange(cached.Versions);
+                    var latestCached = _all.FirstOrDefault(v => string.Equals(v.Type, "release", StringComparison.OrdinalIgnoreCase));
+                    if (latestCached is not null) latestCached.IsLatest = true;
+                    BuildGroups();
+                    DebugTimeline.Mark($"LoadAsync: 缓存清单 BuildGroups 完成 groups={_groups.Count} 累计={traceSw.ElapsedMilliseconds}ms");
+                    ApplyFilter(resetList: true, resetNav: true);
+                    DebugTimeline.Mark($"LoadAsync: 缓存清单已渲染 累计={traceSw.ElapsedMilliseconds}ms");
+                    startSilentRefresh = true;
+                    return;
+                }
+            }
             var result = await App.Backend.GetMojangVersionsAsync(force);
+            DebugTimeline.Mark($"LoadAsync: GetMojangVersionsAsync 返回 ok={result?.Ok} versions={result?.Versions?.Count ?? 0} 用时={traceSw.ElapsedMilliseconds}ms");
             _all.Clear();
             if (result?.Versions is { Count: > 0 })
             {
@@ -203,7 +244,10 @@ public sealed partial class DownloadPage : Page, IPageSearchFilter
             }
 
             BuildGroups();
+            VersionNames.RefreshInBackground(force);
+            DebugTimeline.Mark($"LoadAsync: BuildGroups 完成 groups={_groups.Count} 累计={traceSw.ElapsedMilliseconds}ms");
             ApplyFilter(resetList: true, resetNav: true);
+            DebugTimeline.Mark($"LoadAsync: ApplyFilter(列表重建) 返回 累计={traceSw.ElapsedMilliseconds}ms");
             if (force && !string.IsNullOrEmpty(result.Message))
                 ShowStatus(InfoBarSeverity.Warning, "暂时无法刷新", result.Message);
         }
@@ -215,6 +259,58 @@ public sealed partial class DownloadPage : Page, IPageSearchFilter
         finally
         {
             _loading = false;
+            DebugTimeline.Mark($"LoadAsync 结束 用时={traceSw.ElapsedMilliseconds}ms");
+            if (startSilentRefresh) _ = RefreshVersionsInBackgroundAsync();
+        }
+    }
+
+    /// <summary>缓存先把列表画出来后，在后台静默拉一次（后端按 30 分钟 TTL 决定是否真联网）。
+    /// 拿到新清单再原地更新，不切 Loading；清单没变就不重建。</summary>
+    private async Task RefreshVersionsInBackgroundAsync()
+    {
+        if (_silentRefreshing) return;
+        _silentRefreshing = true;
+        var traceSw = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            var result = await App.Backend.GetMojangVersionsAsync(false);
+            VersionNames.RefreshInBackground();
+            DebugTimeline.Mark($"后台刷新版本清单: 返回 ok={result?.Ok} versions={result?.Versions?.Count ?? 0} 用时={traceSw.ElapsedMilliseconds}ms");
+            if (result is not { Ok: true, Versions.Count: > 0 } || _all.Count == 0) return;
+            if (result.Versions.Count == _all.Count &&
+                result.Versions.Zip(_all, (a, b) => string.Equals(a.Id, b.Id, StringComparison.Ordinal)).All(same => same))
+            {
+                // 磁盘缓存里只有版本本身，有没有装过是后端扫出来的：清单没变也要把「已安装」补上。
+                var installedMap = result.Versions
+                    .GroupBy(v => v.Id, StringComparer.Ordinal)
+                    .ToDictionary(g => g.Key, g => g.First().Installed, StringComparer.Ordinal);
+                var installedChanged = false;
+                foreach (var v in _all)
+                    if (installedMap.TryGetValue(v.Id, out var installed) && v.Installed != installed)
+                    {
+                        v.Installed = installed;
+                        installedChanged = true;
+                    }
+                if (installedChanged)
+                    foreach (var row in _rows) row.Refresh();
+                DebugTimeline.Mark($"后台刷新版本清单: 与当前列表一致，跳过重建 已同步安装标记={installedChanged}");
+                return;
+            }
+            _all.Clear();
+            _all.AddRange(result.Versions);
+            var latest = _all.FirstOrDefault(v => string.Equals(v.Type, "release", StringComparison.OrdinalIgnoreCase));
+            if (latest is not null) latest.IsLatest = true;
+            BuildGroups();
+            ApplyFilter();
+            DebugTimeline.Mark($"后台刷新版本清单: 已原地更新 groups={_groups.Count} 累计={traceSw.ElapsedMilliseconds}ms");
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Silent version refresh failed: {ex.Message}");
+        }
+        finally
+        {
+            _silentRefreshing = false;
         }
     }
 
@@ -239,9 +335,12 @@ public sealed partial class DownloadPage : Page, IPageSearchFilter
 
     private async Task LoadSourceAsync()
     {
+        var traceSw = System.Diagnostics.Stopwatch.StartNew();
+        DebugTimeline.Mark("LoadSourceAsync(读取下载源设置) 开始");
         try
         {
             var g = await App.Backend.GetGeneralSettingsAsync();
+            DebugTimeline.Mark($"LoadSourceAsync: GetGeneralSettingsAsync 返回 ok={g.Ok} 用时={traceSw.ElapsedMilliseconds}ms");
             if (!g.Ok) return;
             _general = g;
             _sourceReady = false;
@@ -254,6 +353,7 @@ public sealed partial class DownloadPage : Page, IPageSearchFilter
         finally
         {
             _sourceReady = true;
+            DebugTimeline.Mark($"LoadSourceAsync 结束 用时={traceSw.ElapsedMilliseconds}ms");
         }
     }
 
@@ -341,11 +441,10 @@ public sealed partial class DownloadPage : Page, IPageSearchFilter
     /// <summary>
     /// 按「重磅更新」大版本分组。
     /// 这张表只是兜底：实际显示优先取 <see cref="VersionNames"/>（MC 百科抓取、本地缓存 7 天），抓不到才用这里。
-    /// 26.4 还没有官方名称，留空，左栏会写「最新 x · 年月」。
     /// </summary>
     private static readonly (string Maj, string Name)[] UpdateDefs =
     {
-        ("26.4", ""), ("26.3", "奔赴荒野"), ("26.2", "混沌立方"), ("26.1", "小鬼当家"),
+        ("26.4", "至深寒意"), ("26.3", "奔赴荒野"), ("26.2", "混沌立方"), ("26.1", "小鬼当家"),
         ("1.21", "棘巧试炼"), ("1.20", "足迹与故事"), ("1.19", "荒野更新"),
         ("1.18", "洞穴与山崖 第二部分"), ("1.17", "洞穴与山崖 第一部分"),
         ("1.16", "下界更新"), ("1.15", "嗡嗡蜂群"), ("1.14", "村庄与掠夺"),
@@ -368,9 +467,13 @@ public sealed partial class DownloadPage : Page, IPageSearchFilter
 
     private static readonly DateTimeOffset ModernSnapshotSince = new(2019, 4, 23, 0, 0, 0, TimeSpan.Zero);
     private static readonly Regex ModernSnapshotId = new(
-        @"^(\d{2}w\d{2}[a-z]\w*|\d+\.\d+(\.\d+)?-(pre|rc)\d+)$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        @"^(\d{2}w\d{2}[a-z]\w*" +
+        @"|\d+\.\d+(\.\d+)?-(pre|rc)\d+" +
+        @"|\d+\.\d+(\.\d+)?-(pre|rc)-\d+" +
+        @"|\d+\.\d+(\.\d+)?-snapshot-\d+" +
+        @"|\d+\.\d+(\.\d+)?[ -]pre-release[ -]\d+)$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
-    /// <summary>旧格式快照：早于 1.14（2019-04-23）发布的，或 id 不是现行「yyWwwa / x.y-preN / -rcN」写法的（RV-Pre、Combat Test、Shareware 等）。</summary>
+    /// <summary>旧格式快照：早于 1.14（2019-04-23）发布的，或 id 不是现行写法（yyWwwa / x.y-preN / -rcN / x.y-pre-N / x.y-rc-N / x.y-snapshot-N / x.y Pre-Release N）的特殊测试版（RV-Pre、Combat Test、Shareware 等）。</summary>
     private static bool IsOldFormatSnapshot(MojangVersionInfo v)
     {
         if (!string.Equals(v.Type, "snapshot", StringComparison.OrdinalIgnoreCase)) return false;
@@ -425,7 +528,13 @@ public sealed partial class DownloadPage : Page, IPageSearchFilter
             groups.Add(new NavGroup(cat, key, title, sub, heading, ordered));
         }
 
-        Add("release", "rel:newer", "较新版本", "", "较新的正式版", newer);
+        foreach (var group in newer.GroupBy(v => MajorOf(v.Id)).OrderByDescending(g => g.Max(v => v.ReleaseTime), StringComparer.Ordinal))
+        {
+            var maj = group.Key;
+            var name = VersionNames.Get(maj) ?? "";
+            if (maj.Length == 0) Add("release", "rel:newer", "其他版本", "", "其他正式版", group);
+            else Add("release", "rel:" + maj, maj, name, MajorCaption(maj, name), group);
+        }
         foreach (var (maj, fallback) in UpdateDefs)
         {
             var name = VersionNames.Get(maj) ?? fallback;   // 缓存里有 MC 百科的代号就用它，没有退回硬编码表
@@ -544,6 +653,7 @@ public sealed partial class DownloadPage : Page, IPageSearchFilter
     private void ApplyFilter(bool resetList = false, bool resetNav = false)
     {
         if (_all.Count == 0) return;
+        DebugTimeline.Mark($"ApplyFilter 开始 resetList={resetList} resetNav={resetNav} 输入={_query.Trim().Length}字");
 
         var navScroll = FindScrollViewer(NavList);
         var navOffset = resetNav ? 0 : navScroll?.VerticalOffset ?? 0;
@@ -617,6 +727,7 @@ public sealed partial class DownloadPage : Page, IPageSearchFilter
             _ = HideRightLoadingAsync(seq, coverTask, notesTask);
         }
 
+        DebugTimeline.Mark($"ApplyFilter: 分组完成 searching={searching} navCount={nav.Count} items={items.Count} 累计={_infoSeq} 号请求");
         SyncRows(_navItems, nav);
         if (navOffset > 0)
             DispatcherQueue.TryEnqueue(() => FindScrollViewer(NavList)?.ChangeView(null, navOffset, null, true));
@@ -631,6 +742,7 @@ public sealed partial class DownloadPage : Page, IPageSearchFilter
         }
 
         SetState(PageState.List);
+        DebugTimeline.Mark($"ApplyFilter: SetState(List) 完成 nav={_navItems.Count} rows={_rowItems.Count}");
     }
 
     private string? _coverFor;
@@ -642,6 +754,7 @@ public sealed partial class DownloadPage : Page, IPageSearchFilter
         try { await Task.WhenAll(a, b); } catch { }
         if (seq != _infoSeq) return;
         RightLoading.Visibility = Visibility.Collapsed;
+        DebugTimeline.Mark($"RightLoading 收起 seq={seq}（封面与更新内容都已完成）");
     }
 
     /// <summary>右栏标题下那张宣传图：只跟选中的大版本走，取不到就整块收起。</summary>
@@ -649,6 +762,8 @@ public sealed partial class DownloadPage : Page, IPageSearchFilter
     {
         if (versionId == _coverFor) return;
         _coverFor = versionId;
+        var traceSw = System.Diagnostics.Stopwatch.StartNew();
+        DebugTimeline.Mark($"LoadCoverAsync 开始 versionId={versionId}");
         if (string.IsNullOrEmpty(versionId))
         {
             CoverBrush.ImageSource = null;
@@ -662,11 +777,13 @@ public sealed partial class DownloadPage : Page, IPageSearchFilter
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             "MeowLauncher", "version-notes", "cover-" + versionId + ".jpg");
         string? path = System.IO.File.Exists(cached) ? cached : null;
+        DebugTimeline.Mark($"LoadCoverAsync: {versionId} 本地封面缓存{(path is null ? "未命中，需向后端取" : "命中")}");
 
         if (path is null)
         {
             try { path = await App.Backend.GetVersionCoverAsync(versionId); }
             catch { }
+            DebugTimeline.Mark($"LoadCoverAsync: {versionId} 后端取封面返回 hasPath={!string.IsNullOrWhiteSpace(path)} 用时={traceSw.ElapsedMilliseconds}ms");
             if (_coverFor != versionId) return;
         }
 
@@ -683,6 +800,7 @@ public sealed partial class DownloadPage : Page, IPageSearchFilter
         CoverBrush.ImageSource = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(path));
         CoverCard.Visibility = Visibility.Visible;
         UpdateListHeader();
+        DebugTimeline.Mark($"LoadCoverAsync 完成 versionId={versionId} 用时={traceSw.ElapsedMilliseconds}ms");
     }
 
     /// <summary>头图和更新内容都空着的时候，把原来的标题行亮出来，免得右栏一片空。</summary>
@@ -699,6 +817,8 @@ public sealed partial class DownloadPage : Page, IPageSearchFilter
     {
         if (versionId == _notesFor) return;
         _notesFor = versionId;
+        var traceSw = System.Diagnostics.Stopwatch.StartNew();
+        DebugTimeline.Mark($"LoadNotesAsync 开始 versionId={versionId}");
         NotesHost.Children.Clear();
         NotesHost.Visibility = Visibility.Collapsed;
         NotesLoading.Visibility = Visibility.Collapsed;
@@ -710,12 +830,18 @@ public sealed partial class DownloadPage : Page, IPageSearchFilter
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             "MeowLauncher", "version-notes",
             Regex.Replace(versionId, "[^0-9A-Za-z._-]", "_") + ".json");
-        if (!System.IO.File.Exists(cached)) NotesLoading.Visibility = Visibility.Visible;
+        var cacheHit = System.IO.File.Exists(cached);
+        if (!cacheHit) NotesLoading.Visibility = Visibility.Visible;
+        DebugTimeline.Mark($"LoadNotesAsync: {versionId} 本地更新内容缓存{(cacheHit ? "命中" : "未命中，需向后端取")}");
 
         VersionNotes? notes = null;
         try { notes = await App.Backend.GetVersionNotesAsync(versionId); }
         catch { }
-        finally { NotesLoading.Visibility = Visibility.Collapsed; }
+        finally
+        {
+            NotesLoading.Visibility = Visibility.Collapsed;
+            DebugTimeline.Mark($"LoadNotesAsync: {versionId} 取说明返回 hasSections={(notes?.Sections is { Count: > 0 })} 用时={traceSw.ElapsedMilliseconds}ms");
+        }
         if (_notesFor != versionId) return;
         if (notes?.Sections is null || notes.Sections.Count == 0) return;
 
@@ -740,6 +866,7 @@ public sealed partial class DownloadPage : Page, IPageSearchFilter
         }
         NotesHost.Visibility = NotesHost.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         UpdateListHeader();
+        DebugTimeline.Mark($"LoadNotesAsync 完成 versionId={versionId} 节点={NotesHost.Children.Count} 用时={traceSw.ElapsedMilliseconds}ms");
     }
 
     private void AddNoteText(string text, string styleKey)
@@ -828,9 +955,13 @@ public sealed partial class DownloadPage : Page, IPageSearchFilter
         }
     }
 
+    // Forge 全部游戏版本共用一份索引，手动刷新后首次打开详情时更新一次。
+    private bool _refreshForge;
+
     private async void Refresh_Click(object sender, RoutedEventArgs e)
     {
         if (_loading) return;
+        _refreshForge = true;
         await LoadAsync(force: true);
     }
 
@@ -847,7 +978,9 @@ public sealed partial class DownloadPage : Page, IPageSearchFilter
         if (_host is null) return;
         var args = new DownloadDetailArgs(v, _host,
             (kind, loaderVersion, api, folder, instanceName) =>
-                _ = InstallAsync(v, kind, loaderVersion, api, folder, instanceName));
+                _ = InstallAsync(v, kind, loaderVersion, api, folder, instanceName),
+            RefreshForge: _refreshForge);
+        if (LoaderCompatibility.CanQuery(v.Id, "forge")) _refreshForge = false;
         _host.OpenSubPage(typeof(DownloadDetailPage), args, "获取", "下载版本", v.Id);
     }
 
@@ -862,30 +995,18 @@ public sealed partial class DownloadPage : Page, IPageSearchFilter
             "quilt" => $"{versionId}-Quilt_{ver}",
             "forge" => $"{versionId}-forge-{ver}",
             "neoforge" => $"{versionId}-neoforge-{ver}",
+            "horizon" => $"{versionId}-Horizon",
             _ => versionId,
         };
     }
-
-    private static string InstallTaskDetail(string kind) =>
-        kind == "vanilla" ? "原版" : $"{LoaderDisplayName(kind)} 加载器";
-
-    private static string LoaderDisplayName(string kind) => kind switch
-    {
-        "fabric" => "Fabric",
-        "quilt" => "Quilt",
-        "forge" => "Forge",
-        "neoforge" => "NeoForge",
-        _ => "原版",
-    };
 
     private async Task InstallAsync(MojangVersionInfo v, string kind, string loaderVersion,
         DownloadApiSelection? api, string folder, string instanceName)
     {
         if (Directory.Exists(Path.Combine(folder, "versions", instanceName))) return;
 
-        var task = TaskCenter.Add(
-            string.IsNullOrWhiteSpace(instanceName) ? DefaultInstanceName(v.Id, kind, loaderVersion) : instanceName,
-            InstallTaskDetail(kind), "download", targetIcon: InstanceIcon.ForLoader(kind));
+        var name = string.IsNullOrWhiteSpace(instanceName) ? DefaultInstanceName(v.Id, kind, loaderVersion) : instanceName;
+        var task = TaskCenter.Add($"安装 {name}", "检查安装目录", "download", targetIcon: InstanceIcon.ForLoader(kind));
         var progress = new Progress<string>(line =>
         {
             if (!task.IsActive) return;
@@ -907,22 +1028,14 @@ public sealed partial class DownloadPage : Page, IPageSearchFilter
                 }
                 return;
             }
-            if (raw.StartsWith("@live|", StringComparison.Ordinal))
-            {
-                task.SetLive(raw[6..]);
-                return;
-            }
             if (raw.StartsWith("@stat|", StringComparison.Ordinal))
             {
                 var f = raw[6..].Split('|', 4);
                 if (f.Length >= 4 && TryReadProgress(f[0], out var overall))
                 {
                     var speed = TryReadProgress(f[1], out var sp) ? sp : 0;
-                    var remain = int.TryParse(f[2], out var rm) ? rm : 0;
-                    TaskCenter.Stats(task, speed, remain > 0 ? $"{remain:N0} 个文件" : "");
+                    TaskCenter.Stats(task, speed, "");
                     TaskCenter.Progress(task, overall, task.Detail);
-                    // 当前文件放任务卡右侧那行，灵动岛只留百分比
-                    task.SetLive(System.IO.Path.GetFileName(f[3].Replace('\\', '/')));
                 }
                 return;
             }
@@ -931,10 +1044,6 @@ public sealed partial class DownloadPage : Page, IPageSearchFilter
             {
                 TaskCenter.ResetDownloadStats(task);
                 TaskCenter.Progress(task, pct, parts[1]);
-            }
-            else
-            {
-                TaskCenter.Report(task, parts.Length == 2 ? parts[1] : raw);
             }
         });
         BackendResult result;

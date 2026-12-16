@@ -39,6 +39,7 @@ public static class InstanceIcon
     public static string LoaderAsset(string? loader)
     {
         var l = (loader ?? "").Trim().ToLowerInvariant();
+        if (l.Contains("horizon")) return "ms-appx:///Assets/Icons/loaders/horizon.png";
         if (l.Contains("neoforge")) return "ms-appx:///Assets/Icons/loaders/neoforge.png";
         if (l.Contains("forge")) return "ms-appx:///Assets/Icons/loaders/forge.png";
         if (l.Contains("fabric")) return "ms-appx:///Assets/Icons/loaders/fabric.png";
