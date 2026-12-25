@@ -31,6 +31,7 @@ MeowLauncher 是一款面向 Windows 的开源 Minecraft: Java Edition 启动器
 - **游戏实例管理** — 游戏版本安装、独立实例配置、多游戏目录管理与快速切换。
 - **自适应下载系统** — 并发下载、动态选源、文件完整性校验、失败重试与备用源回退，并提供自建主备 Assets CDN。实际下载性能取决于网络环境与安装任务。
 - **Mod 与整合包** — 集成 Modrinth、CurseForge 资源检索与下载，支持 Fabric、Forge、NeoForge、Quilt 等加载器。
+- **[Horizon](https://github.com/horizon-rust/horizon) Runtime 接入**（开发版）— 通过官方 Launch API 接入 Minecraft 26.3，沿用启动器的版本安装、下载校验和实例管理流程。尚未随公开预览版本发布。
 - **Minecraft 玩家系统** — Microsoft 正版账户登录、皮肤与披风管理，并接入 Minecraft 官方玩家与好友系统。
 - **无需额外第三方账号的联机**（开发者测试）— 基于 Minecraft 正版身份验证，实现房间、好友邀请等功能，结合 Cloudflare Workers、自建中继及 EasyTier 提供联机能力。
 - **更新与任务管理** — 更新检查、通知与公告、下载任务进度，以及便携版更新回滚机制。
@@ -71,6 +72,7 @@ MeowLauncher 是一款面向 Windows 的开源 Minecraft: Java Edition 启动器
 | --- | --- |
 | 原生启动器、实例管理与资源下载 | 已提供预览版本 |
 | 下载性能、界面细节与更新稳定性 | 持续优化 |
+| Horizon 26.3 接入 | 已接入开发版，待完整安装与启动验收 |
 | Minecraft 官方玩家系统接入 | 开发与测试中 |
 | 联机房间、邀请及中继连接 | 开发者测试，暂不公开 |
 | Meow Doctor：游戏故障诊断与 Mod 依赖检查 | 规划中 |
