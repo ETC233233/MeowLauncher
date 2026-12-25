@@ -29,6 +29,7 @@ MeowLauncher is an open-source Minecraft: Java Edition launcher built for Window
 - **Instance management** — install and manage game versions, configure individual instances and switch between game directories.
 - **Adaptive downloads** — concurrent downloads, source selection, integrity checks, retries and fallback sources, including our own primary and backup asset CDNs. Performance varies by network and installation workload.
 - **Mods and modpacks** — browse and download resources from Modrinth and CurseForge, with support for Fabric, Forge, NeoForge and Quilt.
+- **[Horizon](https://github.com/horizon-rust/horizon) Runtime integration** (development builds) — integrates Minecraft 26.3 through the official Launch API, using the launcher's existing version installation, download verification and instance management flow. Not yet available in public preview builds.
 - **Minecraft player features** — Microsoft account sign-in, skin and cape management, and integration with Minecraft's official player and friends system.
 - **Multiplayer without an additional third-party account** (developer testing) — Minecraft identity verification, rooms and invitations, backed by Cloudflare Workers, our relay infrastructure and EasyTier.
 - **Updates and task management** — update checking, announcements, task progress and portable update rollback mechanisms.
@@ -67,6 +68,7 @@ Back up important worlds and instance data before testing a new preview version.
 | --- | --- |
 | Native launcher, instance management and resource downloads | Available in preview builds |
 | Download optimization, UI refinement and update reliability | Ongoing |
+| Horizon 26.3 integration | Integrated in development builds; full installation and launch validation pending |
 | Minecraft player integration | In development and testing |
 | Multiplayer rooms, invitations and relay connectivity | Developer testing; not publicly available |
 | Meow Doctor: game diagnostics and mod dependency checks | Planned |
