@@ -1,9 +1,13 @@
 """Offline checks for the shared downloader and the local Horizon installer."""
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import io
 import json
 import os
 import sys
 import tempfile
+import threading
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -81,13 +85,181 @@ class HorizonDownload(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.download()
 
-    def test_install_and_launch_use_local_files(self):
+    def sample_package(self):
         local = self.root / "local.zip"
         with zipfile.ZipFile(local, "w") as z:
             for name in ("horizon-prepare.exe", "horizon-client.exe"):
                 z.writestr("horizon-windows-x64/" + name, b"fixture")
         self.body = local.read_bytes()
-        package = self.download()
+        return self.download()
+
+    API = {"minecraft": "26.3", "launch_api": "0.1.1"}
+
+    def test_installer_waits_for_complete_refreshed_release(self):
+        package = self.sample_package()
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w") as z:
+            for name in ("horizon-prepare.exe", "horizon-client.exe"):
+                z.writestr("horizon-windows-x64/" + name, b"updated tool")
+        self.body = archive.getvalue()
+        publishing, resume = threading.Event(), threading.Event()
+        replace = os.replace
+        def pause(src, dst):
+            if Path(dst) == package:
+                publishing.set()
+                if not resume.wait(5):
+                    raise TimeoutError("fixture publication stalled")
+            return replace(src, dst)
+        with (patch.object(os, "replace", side_effect=pause),
+              patch.object(horizon, "_run_json", return_value=self.API), ThreadPoolExecutor(2) as pool):
+            refresh = pool.submit(self.download)
+            self.assertTrue(publishing.wait(3))
+            install = pool.submit(horizon.install_build, package)
+            try:
+                with self.assertRaises(TimeoutError):
+                    install.result(timeout=.15)
+            finally:
+                resume.set()
+            self.assertEqual(refresh.result(timeout=5), package)
+            build = install.result(timeout=5)
+        self.assertEqual(Path(build["client"]).read_bytes(), b"updated tool")
+
+    def test_installer_repairs_corrupt_executable_from_verified_archive(self):
+        package = self.sample_package()
+        with patch.object(horizon, "_run_json", return_value=self.API):
+            build = horizon.install_build(package)
+            client = Path(build["client"])
+            client.write_bytes(b"damaged")
+            with self.assertRaises(RuntimeError):
+                horizon.locate_build(build["buildKey"])
+            horizon.install_build(package)
+        self.assertEqual(client.read_bytes(), b"fixture")
+
+    def test_legacy_build_upgrades_on_verified_reinstall(self):
+        package = self.sample_package()
+        with patch.object(horizon, "_run_json", return_value=self.API):
+            build = horizon.install_build(package)
+            metadata = Path(build["buildDir"]) / "build.json"
+            legacy = json.loads(metadata.read_bytes())
+            del legacy["toolSha256"]
+            metadata.write_text(json.dumps(legacy))
+            self.assertNotIn("toolSha256", horizon.locate_build(build["buildKey"]))
+            upgraded = horizon.install_build(package)
+        self.assertIn("toolSha256", upgraded)
+        self.assertEqual(upgraded["buildKey"], build["buildKey"])
+
+    def test_repair_rolls_back_if_publication_fails(self):
+        package = self.sample_package()
+        replace = os.replace
+        def fail_publish(source, dest):
+            if Path(source).name.startswith(".stage-"):
+                raise OSError("file is in use")
+            return replace(source, dest)
+        with patch.object(horizon, "_run_json", return_value=self.API):
+            build = horizon.install_build(package)
+            client = Path(build["client"])
+            client.write_bytes(b"previous")
+            with patch.object(os, "replace", side_effect=fail_publish):
+                with self.assertRaisesRegex(OSError, "file is in use"):
+                    horizon.install_build(package)
+            self.assertEqual(client.read_bytes(), b"previous")
+            self.assertEqual(Path(build["prepare"]).read_bytes(), b"fixture")
+            horizon.install_build(package)
+            self.assertEqual(client.read_bytes(), b"fixture")
+
+    def test_sidecar_verifies_and_repairs_only_the_pinned_local_archive(self):
+        package = self.sample_package()
+        mc, vid = self.root / "mc", "my-horizon"
+        self.enterContext(patch.dict(os.environ, MEOW_MC_DIR=str(mc)))
+        self.enterContext(patch.object(sidecar, "load_settings", return_value={}))
+        self.enterContext(patch.object(net, "_download", side_effect=AssertionError("unexpected download")))
+        with patch.object(horizon, "_run_json", return_value=self.API), patch.object(horizon, "check", return_value=(True, "")):
+            build = horizon.install_build(package)
+            profile = horizon.write_instance(mc, vid, build)
+            before = profile.read_bytes()
+            client = Path(build["client"])
+            client.write_bytes(b"broken")
+            self.assertFalse(sidecar.verify_version(vid)["clean"])
+            self.assertTrue(sidecar.repair_version(vid)["ok"])
+            self.assertTrue(sidecar.verify_version(vid)["clean"])
+            self.assertEqual(client.read_bytes(), b"fixture")
+            client.unlink()
+
+            # A matching manifest but damaged archive must never get executed.
+            original = package.read_bytes()
+            package.write_bytes(b"broken archive")
+            self.assertFalse(sidecar.repair_version(vid)["ok"])
+            self.assertFalse(client.exists())
+            package.write_bytes(original)
+
+            # A newer nightly in cache must not substitute for the pinned build.
+            digest = hashlib.sha256(b"next release").hexdigest()
+            package.with_name("SHA256SUMS").write_bytes(f"{digest}  {horizon.ASSET_NAME}".encode())
+            self.assertFalse(sidecar.repair_version(vid)["ok"])
+            self.assertFalse(client.exists())
+            self.assertEqual(profile.read_bytes(), before)
+
+    def test_failed_probe_does_not_publish_partial_install(self):
+        package = self.sample_package()
+        key = f"nightly-{hashlib.sha256(self.body).hexdigest()[:12]}"
+        target = self.root / "builds" / key
+        with patch.object(horizon, "_run_json", side_effect=RuntimeError("probe failed")):
+            with self.assertRaisesRegex(RuntimeError, "probe failed"):
+                horizon.install_build(package)
+        self.assertFalse(target.exists())
+
+    def test_failed_repair_does_not_partially_overwrite_existing_build(self):
+        package = self.sample_package()
+        with patch.object(horizon, "_run_json", return_value=self.API):
+            build = horizon.install_build(package)
+        client, prepare = Path(build["client"]), Path(build["prepare"])
+        client.unlink()
+        prepare.write_bytes(b"previous")
+        with patch.object(horizon, "_run_json", side_effect=RuntimeError("probe failed")):
+            with self.assertRaisesRegex(RuntimeError, "probe failed"):
+                horizon.install_build(package)
+        self.assertFalse(client.exists())
+        self.assertEqual(prepare.read_bytes(), b"previous")
+
+    def test_concurrent_installers_publish_one_complete_build(self):
+        package = self.sample_package()
+        barrier = threading.Barrier(2)
+        def install():
+            barrier.wait(timeout=10)
+            return horizon.install_build(package)
+        with patch.object(horizon, "_run_json", return_value=self.API), ThreadPoolExecutor(2) as workers:
+            futures = [workers.submit(install) for _ in range(2)]
+            builds = [f.result(timeout=15) for f in futures]
+        self.assertEqual(builds[0], builds[1])
+        self.assertEqual(Path(builds[0]["prepare"]).read_bytes(), b"fixture")
+
+    def test_concurrent_prepare_reuses_one_checked_resource_tree(self):
+        build = {"buildKey": "nightly-001122334455", "prepare": "horizon-prepare.exe"}
+        manifest, server = self.root / "version.json", self.root / "server.jar"
+        manifest.write_text("{}")
+        server.write_bytes(b"server")
+        output = horizon.resources_dir(build["buildKey"])
+        marker = output / "complete"
+        barrier = threading.Barrier(2)
+        def wait():
+            time.sleep(.1)  # second caller arrives while the first is preparing
+            marker.write_text("ready")
+            return 0
+        def fake_process(*args, **kwargs):
+            return SimpleNamespace(stdout=io.StringIO(), stderr=io.StringIO(), wait=wait)
+        def run():
+            barrier.wait(timeout=5)
+            return horizon.prepare(build, self.root, manifest, server)
+        with (patch.object(horizon, "find_java_home", return_value=self.root),
+              patch.object(horizon, "check", side_effect=lambda *args: (marker.exists(), "")),
+              patch.object(horizon.subprocess, "Popen", side_effect=fake_process) as start,
+              ThreadPoolExecutor(2) as workers):
+            results = [f.result(timeout=10) for f in [workers.submit(run), workers.submit(run)]]
+        self.assertEqual(start.call_count, 1)
+        self.assertCountEqual([r["reused"] for r in results], [False, True])
+
+    def test_install_and_launch_use_local_files(self):
+        package = self.sample_package()
         self.enterContext(patch.object(net, "_download", side_effect=AssertionError("unexpected download")))
         with patch.object(horizon, "_run_json", return_value={"minecraft": "26.3", "launch_api": "0.1.1"}):
             build = horizon.install_build(package)
@@ -113,7 +285,7 @@ class HorizonInstance(unittest.TestCase):
         self.vid = "测试实例"
         self.key = "nightly-abcdef123456"
         self.enterContext(patch.dict(os.environ, MEOW_HORIZON_DIR=str(self.mc / "runtime"),
-                                     APPDATA=temp.name, MEOW_MC_DIR=temp.name))
+                                     APPDATA=temp.name, LOCALAPPDATA=temp.name, MEOW_MC_DIR=temp.name))
         self.profile = horizon.write_instance(self.mc, self.vid, {"buildKey": self.key, "launchApi": "0.1.1"})
         self.local = self.profile.parent
         self.settings = {"isolationDefault": "off", "perInstance": {self.vid: {"isolation": "off"}}}

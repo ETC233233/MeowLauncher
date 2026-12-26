@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+from contextlib import ExitStack, nullcontext
 import base64
 import hashlib
 import json
@@ -11,10 +12,13 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 import zipfile
 from pathlib import Path
+
+from ml2.filelock import writer_lock
 
 HORIZON_VERSION_LABEL = "Launch API 0.1.1"
 HORIZON_MC_VERSION = "26.3"
@@ -151,21 +155,25 @@ def horizon_root() -> Path:
     return base / "MeowLauncher" / "horizon"
 
 
-def _sha256_file(path: Path) -> str:
+def _stream_sha256(stream) -> str:
     h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1024 * 1024), b""):
-            h.update(chunk)
+    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+        h.update(chunk)
     return h.hexdigest()
 
 
-def _extract_zip(zip_path: Path, dest: Path) -> None:
+def _sha256_file(path: Path) -> str:
+    with path.open("rb") as stream:
+        return _stream_sha256(stream)
+
+
+def _extract_zip(archive, dest: Path) -> None:
     dest.mkdir(parents=True, exist_ok=True)
     root = dest.resolve()
     # 发布包里有很长的测试文件名，Windows 普通路径可能超过 MAX_PATH。
     if os.name == "nt" and not str(root).startswith("\\\\"):
         root = Path("\\\\?\\" + str(root))
-    with zipfile.ZipFile(zip_path) as zf:
+    with zipfile.ZipFile(archive) as zf:
         for info in zf.infolist():
             name = info.filename.replace("\\", "/")
             parts = [p for p in name.split("/") if p not in ("", ".")]
@@ -224,38 +232,18 @@ def verified_asset_sha256(sums_bytes: bytes, signature: bytes) -> str:
     return expected
 
 
-def install_build(zip_path: Path, on_log=None) -> dict:
-    """只安装启动器已下载的本地发布包。解压前校验签名与内容，不在这里联网。"""
-    log = on_log or (lambda s: None)
-    release = zip_path.parent
-    expected = verified_asset_sha256((release / "SHA256SUMS").read_bytes(),
-                                     (release / "SHA256SUMS.sig").read_bytes())
-    if _sha256_file(zip_path) != expected:
-        raise RuntimeError("Horizon 安装包 SHA-256 与签名清单不一致。")
-    key = f"{TAG}-{expected[:12]}"
-    build_dir = horizon_root() / "builds" / key
-    build_json = build_dir / "build.json"
-    if build_json.is_file():
-        try:
-            cached = locate_build(key)
-            if cached.get("assetSha256") == expected:
-                log("复用本地 Horizon 构建。")
-                return cached
-        except (OSError, ValueError, RuntimeError):
-            pass
-
-    build_dir.mkdir(parents=True, exist_ok=True)
-    _extract_zip(zip_path, build_dir)
-    client, prepare = _find_tools(build_dir)
-    cinfo = _run_json(client)
-    pinfo = _run_json(prepare)
-    if any(info.get("minecraft") != HORIZON_MC_VERSION or info.get("launch_api") != "0.1.1"
-           for info in (cinfo, pinfo)):
+def _probe_staged_build(stage, key, expected):
+    client, prepare = _find_tools(stage)
+    hashes = {"client": _sha256_file(client), "prepare": _sha256_file(prepare)}
+    cinfo, pinfo = _run_json(client), _run_json(prepare)
+    if any(not isinstance(info, dict) or info.get("minecraft") != HORIZON_MC_VERSION
+           or info.get("launch_api") != "0.1.1" for info in (cinfo, pinfo)):
         raise RuntimeError(f"Horizon 构建与 Minecraft {HORIZON_MC_VERSION} 或 {HORIZON_VERSION_LABEL} 不兼容。")
     meta = {
         "buildKey": key,
         "tag": TAG,
         "assetSha256": expected,
+        "toolSha256": hashes,
         "horizon": str(cinfo.get("horizon") or ""),
         "horizonPrepare": str(pinfo.get("horizon") or ""),
         "launchApi": cinfo["launch_api"],
@@ -263,24 +251,108 @@ def install_build(zip_path: Path, on_log=None) -> dict:
         "javaMajor": int(pinfo.get("java_major") or HORIZON_JAVA_MAJOR),
         "installedAt": int(time.time() * 1000),
     }
-    tmp = build_json.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, build_json)
-    return locate_build(key)
+    (stage / "build.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _tools_match_archive(cached, archive):
+    # Do not use the mutable extracted cache as the source of truth on reinstall.
+    with zipfile.ZipFile(archive) as zf:
+        for field in ("client", "prepare"):
+            name = Path(cached[field]).relative_to(cached["buildDir"]).as_posix()
+            try:
+                with zf.open(name) as member:
+                    if _stream_sha256(member) != cached["toolSha256"][field]:
+                        return False
+            except KeyError:
+                return False
+    return True
+
+
+def release_cache_lock(release: Path):
+    # External local packages are read-only inputs. Only coordinate the managed cache.
+    if release.resolve() == (horizon_root() / "release").resolve():
+        return writer_lock(release / ".meow-publish.lock", timeout=240)
+    return nullcontext()
+
+
+def install_build(zip_path: Path, on_log=None, *, pinned_key=None) -> dict:
+    """Install only from a verified local package; never swap to a new nightly on repair."""
+    log = on_log or (lambda s: None)
+    release = zip_path.parent
+    with ExitStack() as build_transaction:
+        # A publisher may replace a whole release. Read its manifest and zip as one
+        # generation; close the archive and drop this lock before launching native probes.
+        with release_cache_lock(release), zip_path.open("rb") as archive:
+            expected = verified_asset_sha256((release / "SHA256SUMS").read_bytes(),
+                                             (release / "SHA256SUMS.sig").read_bytes())
+            key = f"{TAG}-{expected[:12]}"
+            if pinned_key is not None and pinned_key != key:
+                raise RuntimeError("本地发布包不是该实例固定的 Horizon 构建，不能用于修复。")
+            build_dir = horizon_root() / "builds" / key
+            build_dir.parent.mkdir(parents=True, exist_ok=True)
+            previous = build_dir.with_suffix(".previous")
+            build_transaction.enter_context(writer_lock(build_dir.with_suffix(".lock"), timeout=240))
+            if _stream_sha256(archive) != expected:
+                raise RuntimeError("Horizon 安装包 SHA-256 与签名清单不一致。")
+            if not build_dir.exists() and previous.exists():
+                os.replace(previous, build_dir)
+            try:
+                cached = _read_build(build_dir, key)
+                if (cached.get("assetSha256") == expected and cached.get("toolSha256")
+                        and _tools_match_archive(cached, archive)):
+                    log("复用本地 Horizon 构建。")
+                    return cached
+            except (OSError, ValueError, RuntimeError):
+                pass
+            stage = Path(build_transaction.enter_context(tempfile.TemporaryDirectory(
+                prefix=".stage-", dir=build_dir.parent)))
+            _extract_zip(archive, stage)
+
+        _probe_staged_build(stage, key, expected)
+        if previous.exists():
+            shutil.rmtree(previous)
+        if build_dir.exists():
+            os.replace(build_dir, previous)
+        try:
+            os.replace(stage, build_dir)
+        except OSError:
+            if previous.exists():
+                os.replace(previous, build_dir)
+            raise
+        if previous.exists():
+            shutil.rmtree(previous, ignore_errors=True)
+        return _read_build(build_dir, key)
 
 
 def locate_build(build_key: str) -> dict:
     if not re.fullmatch(r"nightly-[0-9a-f]{12}", build_key):
         raise RuntimeError("Horizon 实例的构建标识无效。")
     build_dir = horizon_root() / "builds" / build_key
+    if not build_dir.exists() and build_dir.with_suffix(".previous").exists():
+        # Finish rollback if a repairing process exited in the publication window.
+        with writer_lock(build_dir.with_suffix(".lock"), timeout=240):
+            previous = build_dir.with_suffix(".previous")
+            if not build_dir.exists() and previous.exists():
+                os.replace(previous, build_dir)
+    return _read_build(build_dir, build_key)
+
+
+def _read_build(build_dir, build_key):
     build_json = build_dir / "build.json"
     if not build_json.is_file():
         raise RuntimeError("Horizon 运行时缺失，请重新安装该实例。")
     meta = json.loads(build_json.read_text(encoding="utf-8"))
-    if (meta.get("buildKey") != build_key or meta.get("minecraft") != HORIZON_MC_VERSION
+    if (not isinstance(meta, dict) or meta.get("buildKey") != build_key or meta.get("minecraft") != HORIZON_MC_VERSION
             or meta.get("launchApi") != "0.1.1"):
         raise RuntimeError("Horizon 构建配置不兼容，请重新安装。")
     client, prepare = _find_tools(build_dir)
+    # Legacy installs did not record tool hashes. Preserve their pinned offline
+    # launches; installing the original verified package again upgrades the metadata.
+    if "toolSha256" in meta:
+        hashes = meta["toolSha256"]
+        if not isinstance(hashes, dict) or any(
+                hashes.get(field) != _sha256_file(path) for field, path in (("client", client), ("prepare", prepare))):
+            raise RuntimeError("Horizon 运行时文件已损坏，请修复该实例。")
     meta["buildDir"] = str(build_dir)
     meta["client"] = str(client)
     meta["prepare"] = str(prepare)
@@ -288,7 +360,9 @@ def locate_build(build_key: str) -> dict:
 
 
 def resources_dir(build_key: str) -> Path:
-    return horizon_root() / "resources" / str(build_key)
+    if not re.fullmatch(r"nightly-[0-9a-f]{12}", build_key):
+        raise RuntimeError("Horizon 实例的构建标识无效。")
+    return horizon_root() / "resources" / build_key
 
 
 def find_java_home(major: int = HORIZON_JAVA_MAJOR) -> Path:
@@ -321,10 +395,19 @@ def check(prepared: Path, prepare_exe: Path | str, timeout: int = 120) -> tuple[
 
 def prepare(build: dict, mc: Path, manifest: Path, server_jar: Path, on_log=None, on_progress=None) -> dict:
     """调用官方 horizon-prepare 生成并校验启动资源（按构建共享，多实例复用）。"""
-    log = on_log or (lambda s: None)
-    prep_exe = Path(build["prepare"])
     key = str(build["buildKey"])
     out_dir = resources_dir(key)
+    out_dir.parent.mkdir(parents=True, exist_ok=True)
+    # Different instances of the same nightly share one --output directory.
+    # Recheck inside the writer lock before the native preparer starts.
+    with writer_lock(out_dir.with_suffix(".lock"), timeout=600):
+        return _prepare_locked(build, mc, manifest, server_jar, on_log, on_progress, out_dir)
+
+
+def _prepare_locked(build, mc, manifest, server_jar, on_log, on_progress, out_dir):
+    log = on_log or (lambda s: None)
+    prep_exe = Path(build["prepare"])
+    key = build["buildKey"]
     ok, msg = check(out_dir, prep_exe)
     if ok:
         log("Horizon 资源已就绪，直接复用。")
@@ -420,14 +503,37 @@ def write_instance(mc: Path, result_id: str, build: dict) -> Path:
     return target
 
 
+def instance_build_key(version) -> str:
+    raw = getattr(version, "raw", {}) or {}
+    info = raw.get("horizon") if isinstance(raw, dict) else None
+    key = str(info.get("buildKey") or "") if isinstance(info, dict) else ""
+    if not re.fullmatch(r"nightly-[0-9a-f]{12}", key):
+        raise RuntimeError("Horizon 实例配置的 buildKey 无效，请重新安装。")
+    return key
+
+
 def instance_build(version) -> dict:
     """Resolve the pinned build only. A new nightly may use different prepared assets."""
-    raw = getattr(version, "raw", {}) or {}
-    info = raw.get("horizon") or {}
-    key = str(info.get("buildKey") or "")
-    if not key:
-        raise RuntimeError("Horizon 实例配置缺少 buildKey，请重新安装。")
-    return locate_build(key)
+    return locate_build(instance_build_key(version))
+
+
+def cached_package_for(version) -> Path | None:
+    """A matching local signed manifest is a repair candidate, not proof of archive health."""
+    release = horizon_root() / "release"
+    package = release / ASSET_NAME
+    if not release.is_dir():
+        return None
+    try:
+        with release_cache_lock(release):
+            if not package.is_file():
+                return None
+            digest = verified_asset_sha256((release / "SHA256SUMS").read_bytes(),
+                                           (release / "SHA256SUMS.sig").read_bytes())
+            if f"{TAG}-{digest[:12]}" == instance_build_key(version):
+                return package
+    except (ValueError, RuntimeError, OSError):
+        pass
+    return None
 
 
 def launch(vid: str, mc: Path, version, acc: dict, *, on_ready=None) -> dict:

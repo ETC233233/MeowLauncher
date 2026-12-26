@@ -281,6 +281,14 @@ public sealed partial class TasksPage : Page
     }
 
 
+    private async void RetryInstall_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string id }) return;
+        var failed = TaskCenter.Entries.FirstOrDefault(task => task.Id == id);
+        if (failed?.TakeInstallRetry() is { } request)
+            await VersionInstallTasks.RunAsync(request);
+    }
+
     private void Cancel_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: string id }) return;
@@ -309,9 +317,17 @@ public sealed partial class TasksPage : Page
         if (pid <= 0) return;
 
         var row = GameSessions.Running.FirstOrDefault(item => item.Pid == pid);
+        if (row is null) return;
         button.IsEnabled = false;
         try
         {
+            var confirm = new ContentDialog
+            {
+                XamlRoot = XamlRoot, Title = "结束游戏进程？",
+                Content = $"强制结束「{row.Version}」可能丢失未保存的进度。建议先在游戏内退出。",
+                PrimaryButtonText = "结束进程", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close,
+            };
+            if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
             var result = await LaunchWatcher.StopAsync(pid, row?.Version ?? "", row?.Root ?? "");
             if (!result.Ok) ShowToast(InfoBarSeverity.Error, "结束失败", result.Message);
             await GameSessions.RefreshAsync();

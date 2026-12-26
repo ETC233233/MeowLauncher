@@ -346,6 +346,8 @@ public sealed partial class HomePage : Page
         TabBoardText.Text = "组件板";
         var onContinue = _simpleMode && _screen == 0;
         var onBoardTab = !_simpleMode || _screen == 1;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(TabContinue, onContinue ? "已选中" : "");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(TabBoard, onBoardTab ? "已选中" : "");
         // 与设置 / 获取 / 实例页同一套分段标签：平时透明，选中为浅色胶囊 + 加粗
         var selectedFill = (Brush)Application.Current.Resources["AppNavSelectedBrush"];
         var idleText = (Brush)Application.Current.Resources["AppText2Brush"];

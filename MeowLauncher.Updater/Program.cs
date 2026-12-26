@@ -24,6 +24,7 @@ try
             throw new InvalidDataException("更新目标与启动器进程不符。");
         if (!PortableUpdate.SupportsInPlaceUpdate(plan.Target))
             throw new IOException("当前安装目录不支持原地更新，请通过发行页下载新版。");
+        using var transaction = PortableUpdate.AcquireTransaction(plan.Target);
         // Validate/extract before announcing readiness, so the launcher can stay open on failure.
         var next = PortableUpdate.Extract(plan.Archive, Path.Combine(work, "expanded"), plan.Version);
         if (File.Exists(Path.Combine(work, "abort"))) throw new OperationCanceledException("更新已取消。");
@@ -66,16 +67,16 @@ try
                 { child.Kill(entireProcessTree: true); await child.WaitForExitAsync(); }
             }
         }
-        await PortableUpdate.ApplyAsync(plan.Target, Path.Combine(work, "expanded"), backup, next, Health);
-        File.WriteAllText(status, JsonSerializer.Serialize(new { ok = true, version = plan.Version, backup }));
+        var warning = await transaction.ApplyAsync(Path.Combine(work, "expanded"), backup, next, Health);
+        File.WriteAllText(status, JsonSerializer.Serialize(new { ok = true, version = plan.Version, backup, warning }));
     }
     return 0;
 }
 catch (Exception ex)
 {
     File.WriteAllText(status, JsonSerializer.Serialize(new { ok = false, message = ex.Message }));
-    // ApplyAsync has restored the old files. Show its result on the next ordinary launch.
-    if (plan is not null && parentExited)
+    // Restart only if the original installation is intact and no healthy child is already running.
+    if (plan is not null && parentExited && ex is not (UpdateRecoveryException or UpdateBusyException) && (child is null || child.HasExited))
     {
         try { Process.Start(new ProcessStartInfo(Path.Combine(plan.Target, "MeowLauncher.WinUI.exe")) { WorkingDirectory = plan.Target, UseShellExecute = true }); } catch { }
     }

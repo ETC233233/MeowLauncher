@@ -20,8 +20,8 @@ class Manifest:
     loader: str
     ids: dict[str, str] = field(default_factory=dict)
     aliases: set[str] = field(default_factory=set)
-    requires: dict[str, str] = field(default_factory=dict)
-    breaks: dict[str, str] = field(default_factory=dict)
+    requires: list[tuple[str, str]] = field(default_factory=list)
+    breaks: list[tuple[str, str]] = field(default_factory=list)
     nested: list[str] = field(default_factory=list)
     server_only: bool = False
 
@@ -49,7 +49,7 @@ def _fabric(data):
     m.nested = [x["file"] for x in data.get("jars", [])]
     for field_name, rules in (("depends", m.requires), ("breaks", m.breaks)):
         for key, spec in data.get(field_name, {}).items():
-            rules[_id(key)] = " || ".join(spec) if isinstance(spec, list) else str(spec)
+            rules.append((_id(key), " || ".join(spec) if isinstance(spec, list) else str(spec)))
     return m
 
 
@@ -63,11 +63,11 @@ def _quilt(data):
     for field_name, rules in (("depends", m.requires), ("breaks", m.breaks)):
         for dep in q.get(field_name, []):
             if isinstance(dep, str):
-                rules[_id(dep)] = "*"
+                rules.append((_id(dep), "*"))
             elif isinstance(dep, dict) and not (dep.get("optional") or dep.get("unless")):
                 spec = dep.get("versions", "*")
                 if isinstance(spec, str):
-                    rules[_id(dep["id"])] = spec
+                    rules.append((_id(dep["id"]), spec))
             # Compound predicates may be conditional. Never assume they all apply.
     return m
 
@@ -82,9 +82,9 @@ def _forge(data, loader):
                 continue
             kind = dep.get("type")
             if kind == "incompatible":
-                m.breaks[_id(dep["modId"])] = str(dep.get("versionRange") or "*")
+                m.breaks.append((_id(dep["modId"]), str(dep.get("versionRange") or "*")))
             elif kind == "required" or dep.get("mandatory", loader == "NeoForge" and not kind) is True:
-                m.requires[_id(dep["modId"])] = str(dep.get("versionRange", ""))
+                m.requires.append((_id(dep["modId"]), str(dep.get("versionRange", ""))))
     if not m.ids:
         raise ValueError("Empty mods table")
     return m
@@ -275,7 +275,7 @@ def check_mods(folder: Path, loader: str, minecraft: str, loader_version: str, a
                 add("unreadable_mod", f"未能完整读取 {name}",
                     "检查 JAR 和内嵌依赖是否完整。过大或格式不支持的文件也会跳过。")
 
-    if active and loader in ("Vanilla", "OptiFine", "Horizon"):
+    if active and loader in ("Vanilla", "OptiFine", "Horizon", "Modded"):
         add("no_loader", "当前实例可能无法加载这些 Mod", "请确认实例已安装对应的 Mod 加载器。")
     for key, entries in providers.items():
         if len(entries) > 1:
@@ -290,7 +290,7 @@ def check_mods(folder: Path, loader: str, minecraft: str, loader_version: str, a
         forge = mod.loader in ("Forge", "NeoForge")
         # A hard incompatibility needs an actual match. Aliases and nested versions
         # can be selected dynamically by the loader, so don't guess their versions.
-        for key, spec in mod.breaks.items():
+        for key, spec in dict.fromkeys(mod.breaks):
             entries = providers.get(key, [])
             if len(entries) != 1 or key in mod.ids:
                 continue
@@ -298,7 +298,7 @@ def check_mods(folder: Path, loader: str, minecraft: str, loader_version: str, a
             if _matches(version, spec, forge) is True:
                 add("incompatible_mod", f"{name} 声明与 {key} {_label(spec)} 不兼容",
                     f"检测到 {other}。请核对兼容版本，或仅启用其中一个。")
-        for key, spec in mod.requires.items():
+        for key, spec in dict.fromkeys(mod.requires):
             if key in bundled:
                 continue
             label = f"{key} {_label(spec)}".strip()

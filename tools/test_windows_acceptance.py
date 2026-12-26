@@ -1,0 +1,59 @@
+"""Portable regression tests for evidence validation (not GUI/installer acceptance)."""
+import hashlib
+import json
+from pathlib import Path
+import struct
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+HELPERS = Path(__file__).resolve().parent / "windows-acceptance"
+sys.path.insert(0, str(HELPERS))
+from capture import Blocked, guard
+from gallery import stage
+from inventory import inventory
+from routes import routes
+
+
+class EvidenceTests(unittest.TestCase):
+    def test_only_hosted_desktop_can_launch(self):
+        with patch.dict("os.environ", {"GITHUB_ACTIONS":"true", "RUNNER_ENVIRONMENT":"self-hosted"}, clear=True):
+            with self.assertRaisesRegex(Blocked, "disposable"):
+                guard()
+
+    def test_route_names_unique_and_safe(self):
+        self.assertEqual(len(routes), len({r[1] for r in routes}))
+        for _, slug, _, marker, _ in routes:
+            self.assertRegex(slug, r"^[a-z0-9-]+$")
+            self.assertTrue(marker)
+
+    def test_source_index_includes_every_declared_view(self):
+        views = {p.name for p in (HELPERS.parents[1]/"MeowLauncher.WinUI"/"Views").glob("*.xaml")}
+        indexed = {Path(row["file"]).name for row in inventory()["surfaces"] if row["kind"] == "Page"}
+        self.assertEqual(views, indexed)
+
+    def test_gallery_refuses_wrong_sha_tampering_and_no_images(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            # Test-only sentinel header, not a screenshot; never published.
+            f = root / "home.png"
+            f.write_bytes(b"\x89PNG\r\n\x1a\n"+b"\x00\x00\x00\rIHDR"+struct.pack(">II",640,400))
+            sha = "a"*40
+            report = {"commit":sha,"run_id":"1","run_attempt":"1","status":"blocked","routes":[
+                {"id":"home","image":"home.png","width":640,"height":400,"sha256":hashlib.sha256(f.read_bytes()).hexdigest(),"status":"captured"}]}
+            save = lambda: (root/"report.json").write_text(json.dumps(report),encoding="utf8")
+            save()
+            with self.assertRaisesRegex(ValueError,"candidate"):
+                stage(root,root/"out","b"*40,"x")
+            f.write_bytes(f.read_bytes()+b"tampered")
+            with self.assertRaisesRegex(ValueError,"identical"):
+                stage(root,root/"out",sha,"x")
+            report["routes"][0]["status"]="blocked"; save()
+            with self.assertRaisesRegex(ValueError,"No captured"):
+                stage(root,root/"out",sha,"x")
+            self.assertFalse((root/"out").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

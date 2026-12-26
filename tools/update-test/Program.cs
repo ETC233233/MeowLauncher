@@ -1,7 +1,28 @@
+using System.Diagnostics;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
 using MeowLauncher.WinUI.Services;
+
+// Separate-process entry used only by the fixture below.
+if (args.Length == 2 && args[0] == "--probe-update-lock")
+{
+    try { using var lease = PortableUpdate.AcquireTransaction(args[1]); Environment.ExitCode = 0; }
+    catch (UpdateBusyException) { Environment.ExitCode = 13; }
+    return;
+}
+async Task<int> ProbeUpdateLock(string target)
+{
+    var exe = Environment.ProcessPath!;
+    var start = new ProcessStartInfo(exe) { UseShellExecute = false };
+    if (Path.GetFileNameWithoutExtension(exe).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+        start.ArgumentList.Add(typeof(PortableUpdate).Assembly.Location);
+    start.ArgumentList.Add("--probe-update-lock"); start.ArgumentList.Add(target);
+    using var process = Process.Start(start)!;
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+    await process.WaitForExitAsync(timeout.Token);
+    return process.ExitCode;
+}
 
 var root = Path.GetFullPath(Path.Combine("_archive", "update-test-" + Guid.NewGuid().ToString("N")));
 Directory.CreateDirectory(root);
@@ -72,6 +93,62 @@ foreach (var fail in new[] { "replace", "health" })
         () => Task.FromResult(false), fail == "replace" ? n => { if (n == 2) throw new IOException("injected write failure"); } : null), fail + " failure reported");
     Check(File.ReadAllText(Path.Combine(dst, names[0])) == "old" && File.Exists(Path.Combine(dst, "MeowLauncher.obsolete.dll")), fail + " restores old program");
 }
+// An old backup may be the only recovery copy. Never reuse it or rewrite its journal.
+var collision = NewTarget("collision");
+var prior = Path.Combine(root, "prior-backup");
+Directory.CreateDirectory(prior);
+File.WriteAllText(Path.Combine(prior, names[1]), "prior");
+File.WriteAllText(Path.Combine(prior, "transaction.json"), "original journal");
+await Reject(() => PortableUpdate.ApplyAsync(collision, stage, prior, next, () => Task.FromResult(true)),
+    "existing backup rejected before modifications");
+Check(File.ReadAllText(Path.Combine(prior, "transaction.json")) == "original journal"
+    && File.ReadAllText(Path.Combine(prior, names[1])) == "prior"
+    && File.ReadAllText(Path.Combine(collision, names[0])) == "old", "collision preserves current install and prior recovery data");
+
+var incomplete = NewTarget("incomplete");
+var incompleteBackup = Path.Combine(root, "backup-incomplete");
+await Reject(() => PortableUpdate.ApplyAsync(incomplete, stage, incompleteBackup, next, () => Task.FromResult(false),
+    n => { if (n == 1) File.Move(Path.Combine(incompleteBackup, names[1]), Path.Combine(root, "detached-backup-fixture")); }),
+    "unavailable original is reported");
+using (var journal = JsonDocument.Parse(File.ReadAllText(Path.Combine(incompleteBackup, "transaction.json"))))
+    Check(journal.RootElement.GetProperty("status").GetString() == "rollback-incomplete"
+        && File.ReadAllText(Path.Combine(incomplete, names[0])) == "old", "incomplete rollback is distinct and other originals are restored");
+foreach (var alias in new[] { "Assets/COM¹.txt", "LPT².dll", "Backend/com³" })
+    await Reject(() => Task.Run(() => PortableUpdate.SafePath(root, alias)), "Windows reserved filename rejected " + alias);
+// The contender must fail before touching the target, and ownership remains
+// held throughout health and rollback. A different installation may proceed.
+var overlap = NewTarget("overlap");
+var overlapBackup = Path.Combine(root, "backup-overlap");
+await Reject(() => PortableUpdate.ApplyAsync(overlap, stage, overlapBackup, next, async () =>
+{
+    var rejected = false;
+    try
+    {
+        await PortableUpdate.ApplyAsync(overlap, stage, Path.Combine(root, "contender"), next, () => Task.FromResult(true));
+    }
+    catch (UpdateBusyException) { rejected = true; }
+    Check(rejected && !Directory.Exists(Path.Combine(root, "contender")), "overlapping update refuses target ownership");
+    Check(await ProbeUpdateLock(overlap) == 13, "separate update process is rejected during health check");
+    await PortableUpdate.ApplyAsync(NewTarget("independent"), stage, Path.Combine(root, "independent-backup"), next,
+        () => Task.FromResult(true));
+    return false;
+}), "first update can still roll back");
+Check(File.ReadAllText(Path.Combine(overlap, names[0])) == "old", "rejected contender cannot replace or lose program files");
+using (PortableUpdate.AcquireTransaction(overlap))
+    Check(true, "target ownership released after rollback");
+Check(await ProbeUpdateLock(overlap) == 0, "separate update process can acquire released target");
+
+var healthy = NewTarget("healthy-journal-failure");
+var healthyBackup = Path.Combine(root, "backup-healthy-journal-failure");
+var warning = await PortableUpdate.ApplyAsync(healthy, stage, healthyBackup, next, () =>
+{
+    var journal = Path.Combine(healthyBackup, "transaction.json");
+    File.Move(journal, journal + ".previous");
+    Directory.CreateDirectory(journal); // Deterministic write failure on any test platform.
+    return Task.FromResult(true);
+});
+Check(warning.Length > 0 && File.ReadAllText(Path.Combine(healthy, names[0])) == "new"
+    && File.ReadAllText(Path.Combine(healthyBackup, names[0])) == "old", "healthy install survives journal failure and reports warning");
 var parsed = UpdateLogic.ParseLauncher(JsonSerializer.Serialize(new { launcher = new { beta = new { version = "1.0.1-01126-2000", package = new { format = package.Format, platform = package.Platform, size = package.Size, sha256 = package.Sha256, urls = package.Urls } } } }));
 Check(parsed.Beta?.Package is not null, "signed config package parsed");
 Check(UpdateLogic.ParseGitHubReleases("[{\"tag_name\":\"v1.0.1\",\"html_url\":\"https://github.com/o/r/releases/tag/v1.0.1\",\"package\":{}}]").Stable?.Package is null, "GitHub fallback cannot authorize in-place install");

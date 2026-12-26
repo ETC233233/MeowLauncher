@@ -87,6 +87,57 @@ class Doctor(unittest.TestCase):
         self.assertFalse(self.cli("--delete-version")["ok"])
         self.assertTrue(self.directory.exists())
 
+    def test_mods_directory_alone_does_not_prove_loader_is_installed(self):
+        self.profile.write_text(json.dumps({"clientVersion": "1.21.1", "libraries": []}))
+        self.jar("needs-fabric.jar", fabric("needs-fabric"))
+        result = self.cli(self.vid)
+        self.assertEqual(result["loader"], "Modded")
+        self.assertEqual([f["code"] for f in result["findings"]], ["no_loader"])
+
+    def test_inherited_client_version_used_for_mod_dependencies(self):
+        parent = self.mc / "versions" / "custom Fabric profile"
+        parent.mkdir()
+        (parent / (parent.name + ".json")).write_bytes(self.profile.read_bytes())
+        self.profile.write_text(json.dumps({"inheritsFrom": parent.name}))
+        self.jar("addon.jar", fabric("addon", depends={"minecraft": ">=1.22"}))
+        result = self.cli(self.vid)
+        self.assertEqual([f["code"] for f in result["findings"]], ["version_mismatch"])
+        self.assertIn("1.21.1", result["findings"][0]["advice"])
+
+    def test_pack_inherits_grandparent_client_without_explicit_client_version(self):
+        from ml2.health import version_gaps
+        for name, metadata in (("1.21.1", {"id": "1.21.1", "libraries": [], "mainClass": "net.example.Main"}),
+                               ("Fabric profile", {"id": "Fabric profile", "inheritsFrom": "1.21.1"})):
+            folder = self.mc / "versions" / name
+            folder.mkdir()
+            (folder / (name + ".json")).write_text(json.dumps(metadata))
+        client = self.mc / "versions/1.21.1/1.21.1.jar"
+        client.write_bytes(b"client")
+        self.profile.write_text(json.dumps({"inheritsFrom": "Fabric profile"}))
+        instance = core.Version(self.mc, self.vid)
+        self.assertEqual(instance.base_version, "1.21.1")
+        self.assertIn(str(client), instance.classpath().split(";"))
+        self.assertFalse([g for g in version_gaps(instance)["gaps"] if g["kind"] == "client"])
+
+    def test_neoforge_version_preserves_prerelease_suffix(self):
+        self.profile.write_text(json.dumps({"libraries": [{"name": "net.neoforged:neoforge:21.1.12-beta"}]}))
+        self.assertEqual(core.Version(self.mc, self.vid).loader_version, "21.1.12-beta")
+        self.profile.write_text(json.dumps({"libraries": [{"name": "net.minecraftforge:forge:1.20.1-47.2.0"}]}))
+        self.assertEqual(core.Version(self.mc, self.vid).loader_version, "47.2.0")
+
+    def test_each_mod_keeps_its_own_dependency_and_incompatibility_range(self):
+        self.profile.write_text(json.dumps({"libraries": [{"name": "net.neoforged:neoforge:21.1.1"}]}))
+        toml = "META-INF/neoforge.mods.toml"
+        self.jar("lib.jar", {toml: '[[mods]]\nmodId="lib"\nversion="2.0"'})
+        owners = ["first", "second"]
+        descriptors = [f'[[mods]]\nmodId="{owner}"' for owner in owners]
+        for owner, requires, breaks in zip(owners, ["[3,)", "[1,)"], ["[2]", "[1]"]):
+            for kind, spec in [("required", requires), ("incompatible", breaks)]:
+                descriptors.append(f'[[dependencies.{owner}]]\nmodId="lib"\ntype="{kind}"\nversionRange="{spec}"')
+        self.jar("bundle.jar", {toml: "\n".join(descriptors)})
+        result = self.cli(self.vid)
+        self.assertCountEqual([f["code"] for f in result["findings"]], ["version_mismatch", "incompatible_mod"])
+
     def test_bad_profile_keeps_other_checks(self):
         self.profile.write_text("{")
         (self.mods / "failed.jar").write_bytes(b"truncated")

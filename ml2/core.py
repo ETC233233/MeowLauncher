@@ -16,6 +16,7 @@ from typing import Any, Callable
 
 import ml2.version as _ver
 from ml2 import isolation
+from ml2.instance_paths import instance_dir, linked, valid_id
 
 APP_NAME = _ver.APP_NAME
 APP_VERSION = _ver.APP_VERSION
@@ -223,6 +224,10 @@ def _merge(parent: dict, child: dict) -> dict:
             out[k] = merged
         else:
             out[k] = v
+    # An imported profile may inherit a loader which itself inherits vanilla.
+    # Keep the actual client owner across merges even without an explicit clientVersion.
+    if not out.get("clientVersion") and child.get("inheritsFrom"):
+        out["clientVersion"] = parent.get("clientVersion") or child["inheritsFrom"]
     return out
 
 
@@ -307,23 +312,35 @@ class Version:
     def __init__(self, mc: Path, vid: str):
         self.mc = Path(mc)
         self.id = vid
-        self.dir = self.mc / "versions" / vid
+        self.dir = instance_dir(self.mc, vid)
         self.json_path = self.dir / f"{vid}.json"
-        self.raw = json.loads(self.json_path.read_text(encoding="utf-8"))
+        self.raw = self._read_profile(self.json_path)
         # Horizon uses a prepared runtime. Its inheritsFrom identifies the game
         # version for display, not a Java classpath or a required parent profile.
         self.data = self.raw if isolation.is_horizon(self.mc, vid, self.raw) else self._resolve(self.raw, 0)
+
+    @staticmethod
+    def _read_profile(path: Path) -> dict:
+        if linked(path):
+            raise ValueError("版本配置是链接，未读取。")
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        if not isinstance(data, dict):
+            raise ValueError("版本配置格式无效。")
+        for key in ("id", "inheritsFrom", "clientVersion", "jar"):
+            if data.get(key) and not valid_id(data[key]):
+                raise ValueError(f"版本配置的 {key} 无效。")
+        return data
 
     def _resolve(self, data: dict, depth: int) -> dict:
         parent_id = data.get("inheritsFrom")
         if depth > 16: raise ValueError("版本配置存在循环或过深的继承关系。")
         if not parent_id: return data
-        parent_path = self.mc / "versions" / parent_id / f"{parent_id}.json"
+        parent_path = instance_dir(self.mc, parent_id) / f"{parent_id}.json"
         if not parent_path.exists():
             if data.get("mainClass") and "libraries" in data and (data.get("arguments") or data.get("minecraftArguments")):
                 return data
             raise FileNotFoundError(f"缺少父版本配置：{parent_id}")
-        parent = self._resolve(json.loads(parent_path.read_text(encoding="utf-8")), depth + 1)
+        parent = self._resolve(self._read_profile(parent_path), depth + 1)
         return _merge(parent, data)
 
     # -- metadata
@@ -400,7 +417,7 @@ class Version:
             if "net.minecraftforge:forge" in low or "net.neoforged:neoforge" in low:
                 parts = n.split(":")
                 ver = parts[2] if len(parts) >= 3 else ""
-                if "-" in ver:
+                if "net.minecraftforge:forge" in low and "-" in ver:
                     # Forge 的 maven 版本是 1.20.1-47.2.0，前面是 MC 版本
                     tail = ver.split("-", 1)[1]
                     if tail:
@@ -413,18 +430,12 @@ class Version:
         # 加载器版本（Fabric/Quilt）的 id 是 fabric-loader-x-y，依赖 inheritsFrom/clientVersion
         # 才能找到原版客户端 jar；只靠 id 正则会把父版本认成自己。
         # 整合包的直接父版本可能是另一层加载器，clientVersion 则直接指向游戏 jar。
-        client = str(self.raw.get("clientVersion") or "")
+        client = str(self.data.get("clientVersion") or "")
         if client:
             return client
-        try:
-            parent = str(self.raw.get("inheritsFrom") or "")
-        except Exception:
-            parent = ""
+        parent = str(self.raw.get("inheritsFrom") or "")
         if parent and parent != self.id:
             return parent
-        cv = str(self.data.get("clientVersion") or "")
-        if cv:
-            return cv
         vid = str(self.data.get("id", self.id))
         m = re.match(r"^(\d+\.\d+(?:\.\d+)?(?:-snapshot-\d+)?)", vid)
         return m.group(1) if m else vid
@@ -482,11 +493,33 @@ class Version:
     def libraries(self) -> list[Path]:
         return list(dict.fromkeys(path for _, _, path, native in self.selected_libraries() if not native))
 
+    def client_jar(self) -> Path:
+        """Launch and repair must agree on the owning profile, including after a rename."""
+        own = self.dir / f"{self.id}.jar"
+        owner = self.data.get("jar")
+        if owner:
+            selected = instance_dir(self.mc, owner) / f"{owner}.jar"
+        elif not self.raw.get("inheritsFrom"):
+            selected = own
+            # Existing self-contained metadata sometimes borrows the base jar
+            # without declaring a parent. Prefer its own jar when present.
+            if not own.exists() and self.raw.get("clientVersion"):
+                base = self.raw["clientVersion"]
+                shared = instance_dir(self.mc, base) / f"{base}.jar"
+                if shared.is_file():
+                    selected = shared
+        else:
+            base = self.base_version
+            selected = instance_dir(self.mc, base) / f"{base}.jar"
+            if not selected.exists() and own.exists():
+                selected = own
+        if linked(selected):
+            raise ValueError("客户端 jar 是链接，未使用。")
+        return selected
+
     def classpath(self, extra: list[Path] | None = None) -> str:
         items = self.libraries()
-        client = self.mc / "versions" / self.base_version / f"{self.base_version}.jar"
-        if not client.exists():
-            client = self.dir / f"{self.id}.jar"
+        client = self.client_jar()
         if client.exists():
             items.append(client)
         for e in extra or []:

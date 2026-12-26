@@ -62,6 +62,9 @@ def _profile(record: dict) -> dict:
         player_uuid = uuid.UUID(str(profile.get("id") or "")).hex
     except ValueError as exc:
         raise SessionError("Minecraft 返回的玩家 UUID 无效。", "AUTH-PROFILE") from exc
+    previous = record.get("uuid")
+    if previous and str(previous).replace("-", "").lower() != player_uuid:
+        raise SessionError("返回的玩家档案与当前账户不一致，请重新登录。", "AUTH-IDENTITY", True)
     if not str(profile.get("name") or "").strip():
         raise SessionError("Minecraft 未返回玩家名称。", "AUTH-PROFILE")
     record.update(uuid=player_uuid, name=str(profile["name"]), ownsGame=True)

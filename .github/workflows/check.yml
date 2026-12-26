@@ -18,6 +18,7 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 8.0.x
@@ -51,5 +52,85 @@ jobs:
         name: Check island selection
         run: dotnet run --project tools/island-selection-test
       - if: ${{ !cancelled() }}
+        name: Check proxy and login polling
+        run: dotnet run --project tools/network-test
+      - if: ${{ !cancelled() }}
+        name: Check instance asset target isolation
+        run: python tools/asset_target_selftest.py
+      - if: ${{ !cancelled() }}
+        name: Check log tail handling
+        run: python tools/log_tail_selftest.py
+      - if: ${{ !cancelled() }}
+        name: Check version install retry
+        run: dotnet run --project tools/version-install-retry-test
+      - if: ${{ !cancelled() }}
         name: Check portable updates
         run: dotnet run --project tools/update-test
+
+  portable-rehearsal:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 8.0.x
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Publish an unpromoted candidate locally (no installer, no release)
+        run: dotnet publish MeowLauncher.WinUI/MeowLauncher.WinUI.csproj -c Release -p:Platform=x64 -r win-x64 --self-contained true -p:MeowChannel=beta -p:MeowVersion=0.0.0 -p:MeowBuildId=10000-1 -o "$env:RUNNER_TEMP/candidate-publish"
+      - name: Verify candidate portable ZIP, ownership, contents and offer without uploading
+        run: python tools/windows-acceptance/verify_package.py "$env:RUNNER_TEMP/candidate-publish" "$env:RUNNER_TEMP/package-rehearsal" 0.0.0-10000-1
+
+  windows-ui:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 8.0.x
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Publish real debug launcher and Windows App SDK runtime to disposable directory
+        run: dotnet publish MeowLauncher.WinUI/MeowLauncher.WinUI.csproj -c Debug -p:Platform=x64 -r win-x64 -p:WindowsAppSDKSelfContained=true --self-contained true -o "$env:RUNNER_TEMP/candidate-ui"
+      - name: Install desktop test dependencies
+        run: python -m pip install pywinauto==0.6.9 pywin32==311 pillow==11.3.0 comtypes==1.4.11 six==1.17.0
+      - name: Build HWND-only compositor capture helper (PrintWindow fallback if SDK unavailable)
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
+          if not defined VSROOT (echo Native SDK not found - PrintWindow fallback only. & exit /b 0)
+          call "%VSROOT%\Common7\Tools\VsDevCmd.bat" -arch=x64
+          cl /nologo /std:c++20 /EHsc /permissive- /DUNICODE /D_UNICODE tools\windows-acceptance\capture-window.cpp /Fe:"%RUNNER_TEMP%\meow-capture-window.exe" /link windowsapp.lib d3d11.lib user32.lib
+          if errorlevel 1 (echo Native capture unavailable - PrintWindow fallback only. & exit /b 0)
+      - name: Exercise fresh first-run and native pages using normal UI controls
+        run: python tools/windows-acceptance/capture.py "$env:RUNNER_TEMP/candidate-ui/MeowLauncher.WinUI.exe" "$env:RUNNER_TEMP/ui-evidence"
+      - name: Index source surfaces separately from observed evidence
+        if: ${{ !cancelled() }}
+        run: |
+          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP/ui-evidence" | Out-Null
+          python tools/windows-acceptance/inventory.py "$env:RUNNER_TEMP/ui-evidence/source-index.json"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: winui-evidence-${{ env.CANDIDATE_SHA }}-${{ github.run_attempt }}
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/ui-evidence/*.png
+            ${{ runner.temp }}/ui-evidence/report.json
+            ${{ runner.temp }}/ui-evidence/source-index.json

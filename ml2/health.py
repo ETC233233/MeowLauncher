@@ -36,9 +36,7 @@ def version_gaps(ver):
         if not valid_file(path, str(metadata.get("sha1") or ""), int(metadata.get("size") or 0)):
             gaps.append(dict(kind=kind, name=name, path=str(path), url=str(metadata.get("url") or ""),
                              sha1=str(metadata.get("sha1") or ""), size=int(metadata.get("size") or 0)))
-    client = ver.mc / "versions" / ver.base_version / (ver.base_version + ".jar")
-    if not client.is_file() and (ver.dir / (ver.id + ".jar")).is_file():
-        client = ver.dir / (ver.id + ".jar")
+    client = ver.client_jar()
     check("client", client.name, client, (ver.data.get("downloads") or {}).get("client") or {})
     for lib, art, path, native in ver.selected_libraries():
         check("library", str(lib.get("name") or path.name), path, art)

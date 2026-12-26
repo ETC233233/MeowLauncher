@@ -999,7 +999,7 @@ public sealed partial class AccountPage : Page
         panel.Children.Add(status);
         panel.Children.Add(new TextBlock
         {
-            Text = "授权码 15 分钟内有效，登录成功后会切换到该账户。",
+            Text = $"授权码有效期约为 {Math.Max(1, Math.Ceiling(start.ExpiresInSeconds / 60.0))} 分钟，登录成功后会切换到该账户。",
             FontSize = 11.5,
         });
 
@@ -1066,12 +1066,13 @@ public sealed partial class AccountPage : Page
     private async Task PollMicrosoftAsync(MicrosoftStartResult start, TextBlock status,
         ContentDialog dialog, CancellationToken token, Action<string> onSuccess)
     {
-        var deadline = DateTime.UtcNow.AddSeconds(Math.Max(60, start.ExpiresInSeconds));
-        await Task.Delay(500, token);
-        while (!token.IsCancellationRequested && DateTime.UtcNow < deadline)
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(Math.Max(1, start.ExpiresInSeconds));
+        var schedule = new DevicePollSchedule(start.IntervalSeconds, deadline);
+        while (await schedule.WaitAsync(token))
         {
-            await Task.Delay(TimeSpan.FromSeconds(Math.Max(3, start.IntervalSeconds)), token);
-            var poll = await App.Backend.PollMicrosoftAsync(start.DeviceCode);
+            var poll = await App.Backend.PollMicrosoftAsync(start.DeviceCode, cancellationToken: token);
+            token.ThrowIfCancellationRequested();
+            if (poll.SlowDown) schedule.SlowDown();
             if (poll.Pending)
             {
                 status.DispatcherQueue.TryEnqueue(() => status.Text = "等待授权完成...");

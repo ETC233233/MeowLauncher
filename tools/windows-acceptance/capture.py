@@ -1,0 +1,305 @@
+"""Real HWND/UI Automation acceptance; intended ONLY for ephemeral GitHub-hosted Windows."""
+import ctypes
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import struct
+import subprocess
+import sys
+import time
+from ctypes import wintypes
+
+from routes import gates, routes, scope
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class Blocked(RuntimeError):
+    pass
+
+
+class NoControl(Blocked):
+    pass
+
+
+def sha(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def write_report(out, report):
+    data = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
+    tmp = out / "report.tmp"
+    tmp.write_text(data, encoding="utf-8")
+    tmp.replace(out / "report.json")
+
+
+def guard():
+    env = os.environ
+    if sys.platform != "win32" or env.get("GITHUB_ACTIONS") != "true" or env.get("RUNNER_ENVIRONMENT") != "github-hosted":
+        raise Blocked("Not a disposable GitHub-hosted Windows runner")
+    # Paths read by native .NET KnownFolders aren't necessarily redirected by environment overrides.
+    for parent, names in [("APPDATA", ["MeowLauncher", ".minecraft"]),
+                          ("LOCALAPPDATA", ["MeowLauncher", "MeowLauncher.WinUI", "Packages/Microsoft.MinecraftUWP_8wekyb3d8bbwe"])]:
+        if any((Path(env[parent]) / name).exists() for name in names):
+            raise Blocked("Launcher/game profile already present; refusing to use it")
+    flags = wintypes.DWORD()
+    if not ctypes.windll.kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(flags)) or flags.value == 0:
+        raise Blocked("Runner has no interactive session (session 0)")
+    user = ctypes.windll.user32
+    user.OpenInputDesktop.restype = wintypes.HANDLE
+    handle = user.OpenInputDesktop(0, False, 0x0100)  # DESKTOP_SWITCHDESKTOP
+    if not handle:
+        raise Blocked("No unlocked input desktop")
+    try:
+        if not user.SwitchDesktop(wintypes.HANDLE(handle)):
+            raise Blocked("Input desktop is locked or unavailable")
+    finally:
+        user.CloseDesktop(wintypes.HANDLE(handle))
+
+
+def full_window(pid):
+    import win32gui as wg
+    import win32process as wp
+    end = time.monotonic() + 55
+    while time.monotonic() < end:
+        matches = []
+        def visit(h, _):
+            if wg.IsWindowVisible(h) and wp.GetWindowThreadProcessId(h)[1] == pid and wg.GetWindow(h, 4) == 0:
+                l, t, r, b = wg.GetClientRect(h)
+                if r - l >= 480 and b - t >= 320:
+                    matches.append(h)
+            return True
+        wg.EnumWindows(visit, None)
+        if matches:
+            return matches[0]
+        time.sleep(.3)
+    raise Blocked("No usable launcher window appeared")
+
+
+class Desktop:
+    def __init__(self, h):
+        import win32gui as wg
+        from pywinauto import Desktop as UIA
+        self.h, self.wg = h, wg
+        self.root = UIA(backend="uia").window(handle=h).wrapper_object()
+        self.root.set_focus()
+        self.foreground()
+        self.previous = None
+
+    def foreground(self):
+        if self.wg.GetForegroundWindow() != self.h:
+            raise Blocked("Launcher is not foreground; no input or pixels taken")
+
+    def find(self, selectors, seconds=10):
+        from pywinauto.findwindows import find_elements
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            self.foreground()
+            for query in selectors.split("|"):
+                selected = query.startswith("+")
+                query = query.lstrip("+")
+                opts = {}
+                if query.startswith("@"):
+                    kind, query = query[1:].split(":", 1)
+                    opts["control_type"] = kind
+                if query.startswith("#"):
+                    opts["auto_id"] = query[1:]
+                else:
+                    opts["title"] = query
+                from pywinauto.controls.uiawrapper import UIAWrapper
+                for info in find_elements(backend="uia", parent=self.root.element_info, top_level_only=False, **opts):
+                    el = UIAWrapper(info)
+                    if not el.is_visible() or not el.rectangle().width() or not el.rectangle().height():
+                        continue
+                    if selected:
+                        elem = el.element_info.element
+                        if not (elem.CurrentItemStatus == "已选中" or elem.GetCurrentPropertyValue(30079) is True
+                                or elem.GetCurrentPropertyValue(30086) == 1):  # SelectionItemIsSelected, ToggleState
+                            continue
+                    return el
+            time.sleep(.25)
+        raise NoControl("Expected visible control not found: " + selectors)
+
+    def click(self, query):
+        self.foreground()
+        if query == "TYPE_OFFLINE_NAME":
+            from pywinauto.keyboard import send_keys
+            # Only type the literal test name in the local offline account dialog.
+            self.find("购买 Minecraft")
+            el = self.find("@Edit:请输入玩家名|@Edit:")
+            el.set_focus()
+            self.foreground()
+            send_keys("MeowGuest")
+            return
+        if query == "ESC":
+            from pywinauto.keyboard import send_keys
+            send_keys("{ESC}")
+            time.sleep(.35)
+            return
+        el = self.find(query)
+        if not el.is_enabled():
+            raise Blocked("Disabled control: " + query)
+        r = el.rectangle()
+        x, y = (r.left + r.right) // 2, (r.top + r.bottom) // 2
+        if self.wg.GetAncestor(self.wg.WindowFromPoint((x, y)), 2) != self.h:
+            raise Blocked("Click target is outside launcher's unobscured window: " + query)
+        from pywinauto import mouse
+        mouse.click(coords=(x, y))
+        time.sleep(.38)
+
+    def window_pixels(self):
+        from PIL import Image
+        helper = Path(os.environ["RUNNER_TEMP"]) / "meow-capture-window.exe"
+        if helper.is_file():
+            import win32process
+            pid = win32process.GetWindowThreadProcessId(self.h)[1]
+            try:
+                frame = subprocess.run([str(helper), str(self.h), str(pid)], stdout=subprocess.PIPE,
+                                       timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)
+            except (OSError, subprocess.TimeoutExpired):
+                frame = None
+            if frame is not None and frame.returncode == 0 and len(frame.stdout) > 8:
+                width, height = struct.unpack("<II", frame.stdout[:8])
+                if 320 <= min(width,height) and max(width,height) <= 8192 and len(frame.stdout) == 8+4*width*height:
+                    yield Image.frombytes("RGB", (width,height), frame.stdout[8:], "raw", "BGRX"), "WGC-HWND"
+        wg = self.wg
+        _, _, width, height = wg.GetClientRect(self.h)
+        if min(width, height) < 320 or max(width, height) > 8192:
+            raise Blocked("Invalid launcher surface extent")
+        rawdc = wg.GetDC(self.h)
+        # Use static Win32 DC/bitmap APIs: a window DC must be ReleaseDC'ed, never DeleteDC'ed.
+        gdi = ctypes.windll.gdi32
+        gdi.CreateCompatibleDC.restype = wintypes.HDC
+        gdi.CreateCompatibleBitmap.restype = wintypes.HBITMAP
+        gdi.SelectObject.restype = wintypes.HGDIOBJ
+        raw = wintypes.HDC(rawdc)
+        mem = wintypes.HDC(gdi.CreateCompatibleDC(raw))
+        bitmap = wintypes.HBITMAP(gdi.CreateCompatibleBitmap(raw, width, height))
+        if not mem or not bitmap:
+            if mem: gdi.DeleteDC(mem)
+            if bitmap: gdi.DeleteObject(bitmap)
+            wg.ReleaseDC(self.h, rawdc)
+            raise Blocked("Cannot allocate window capture bitmap")
+        old = wintypes.HGDIOBJ(gdi.SelectObject(mem, bitmap))
+        try:
+            ok = ctypes.windll.user32.PrintWindow(wintypes.HWND(self.h), mem, 3)
+            if not ok:
+                raise Blocked("PrintWindow refused this client surface")
+            # GetDIBits normalizes device pixel format to a top-down 32-bit image.
+            gdi.SelectObject(mem, old)
+            header = ctypes.create_string_buffer(struct.pack("<IiiHHIIiiII", 40, width, -height, 1, 32, 0, 0, 0, 0, 0, 0))
+            pixels = ctypes.create_string_buffer(width * height * 4)
+            if gdi.GetDIBits(raw, bitmap, 0, height, pixels, header, 0) != height:
+                raise Blocked("Cannot read launcher bitmap")
+            img = Image.frombytes("RGB", (width, height), pixels.raw, "raw", "BGRX")
+        finally:
+            gdi.SelectObject(mem, old)
+            gdi.DeleteObject(bitmap)
+            gdi.DeleteDC(mem)
+            wg.ReleaseDC(self.h, rawdc)
+        yield img, "PrintWindow-client"
+
+    def capture(self, target):
+        from PIL import ImageStat
+        self.foreground()
+        for img, provider in self.window_pixels():
+            width, height = img.size
+            body = img.crop((width//4, height//6, width*9//10, height*9//10)).resize((160, 100))
+            if max(ImageStat.Stat(body).stddev) >= 5 and len(body.getcolors(16000) or []) >= 32:
+                break
+        else:
+            raise Blocked("Launcher content appears blank/flat or composited pixels are unavailable")
+        self.foreground()
+        sig = hashlib.sha256(img.tobytes()).hexdigest()
+        if sig == self.previous:
+            raise Blocked("Content identical to preceding evidence; not a new screenshot")
+        self.previous = sig
+        img.save(target, format="PNG")
+        return dict(image=target.name, sha256=sha(target), width=width, height=height, provider=provider)
+
+
+def main():
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("exe", type=Path)
+    parser.add_argument("out", type=Path)
+    a = parser.parse_args()
+    a.out.mkdir(parents=True, exist_ok=False)
+    rows = [dict(id=slug, phase=phase, status="not-run") for phase, slug, *_ in routes]
+    report = dict(commit=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
+                  run_id=os.getenv("GITHUB_RUN_ID"), run_attempt=os.getenv("GITHUB_RUN_ATTEMPT"),
+                  status="running", profile="fresh; Debug offline; no signed-in accounts or installed game",
+                  inventory={key:dict(phases=phases, not_covered=gap) for key,(phases,gap) in scope.items()},
+                  capture="Windows Graphics Capture(HWND) or PrintWindow(client only); visible UI Automation + foreground mouse input", routes=rows)
+    proc = None
+    try:
+        write_report(a.out, report)
+        guard()
+        exe = a.exe.resolve(strict=True)
+        if not exe.is_relative_to(Path(os.environ["RUNNER_TEMP"]).resolve()) or exe.name != "MeowLauncher.WinUI.exe":
+            raise Blocked("Executable must be from the disposable candidate output")
+        if not re.fullmatch(r"[0-9a-f]{40}", report["commit"]) or os.environ.get("CANDIDATE_SHA") != report["commit"]:
+            raise Blocked("Checkout does not match the requested PR head")
+        # Limit launch environment. Never hand the app runner credentials or writable GitHub command files.
+        permitted = {"PATH","PATHEXT","SYSTEMROOT","WINDIR","PROGRAMFILES","PROGRAMFILES(X86)","PROGRAMW6432",
+                     "COMMONPROGRAMFILES","COMMONPROGRAMFILES(X86)","PROGRAMDATA","ALLUSERSPROFILE","SYSTEMDRIVE",
+                     "USERPROFILE","USERNAME","COMPUTERNAME","HOMEDRIVE","HOMEPATH","APPDATA","LOCALAPPDATA",
+                     "TEMP","TMP","COMSPEC","PROCESSOR_ARCHITECTURE","NUMBER_OF_PROCESSORS","PUBLIC","DOTNET_ROOT"}
+        env = {k:v for k,v in os.environ.items() if k.upper() in permitted}
+        env.update(MEOW_TEST_OFFLINE="1", MEOW_PYTHON=sys.executable, PYTHONUTF8="1",
+                   WEBVIEW2_USER_DATA_FOLDER=str(Path(os.environ["RUNNER_TEMP"]) / "meow-webview"),
+                   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--force-renderer-accessibility")
+        report["exe_sha256"] = sha(exe)
+        report["app_dll_sha256"] = sha(exe.with_suffix(".dll"))
+        ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+        proc = subprocess.Popen([str(exe)], cwd=exe.parent, env=env)
+        ui = Desktop(full_window(proc.pid))
+        report["windows_build"] = sys.getwindowsversion().build
+        report["window_dpi"] = ctypes.windll.user32.GetDpiForWindow(wintypes.HWND(ui.h))
+        failed_phase = None
+        for row_, (phase, slug, clicks, marker, after) in zip(rows, routes):
+            if phase == failed_phase:
+                row_.update(status="blocked", reason="Earlier step in this phase failed")
+                continue
+            try:
+                if slug in gates:
+                    selector, reason = gates[slug]
+                    try:
+                        ui.find(selector, 3)
+                    except NoControl:
+                        row_.update(status="prerequisite-absent", reason=reason)
+                        continue
+                for click in clicks:
+                    ui.click(click)
+                ui.find(marker, 35 if phase == "oobe" else 10)
+                time.sleep(.65)
+                ui.find(marker)
+                row_.update(ui.capture(a.out / (slug + ".png")), marker=marker, status="captured")
+                if after:
+                    ui.click(after)
+            except Exception as e:
+                row_.update(status="failed", reason=str(e) if isinstance(e, Blocked) else type(e).__name__)
+                failed_phase = phase
+                if phase == "oobe":
+                    raise Blocked("Cannot continue past genuine onboarding: " + slug) from e
+            finally:
+                write_report(a.out, report)
+        if any(r["status"] not in {"captured","prerequisite-absent"} for r in rows):
+            raise Blocked("Some UI routes failed; inspect route status, not just the image count")
+        report["status"] = "captured-defined-routes"
+    except Exception as e:
+        report.update(status="blocked", reason=str(e) if isinstance(e, Blocked) else type(e).__name__)
+    finally:
+        if proc is not None and proc.poll() is None:
+            proc.terminate()
+            proc.wait(timeout=10)
+        write_report(a.out, report)
+    print("WinUI acceptance:", report["status"], report.get("reason", ""), flush=True)
+    return int(report["status"] != "captured-defined-routes")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

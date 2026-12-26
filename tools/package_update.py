@@ -33,7 +33,7 @@ def package(source: Path, output: Path, version: str, channel: str):
             continue
         rel = p.relative_to(source).as_posix()
         parts = rel.split("/")
-        if rel == "meow-update.json":
+        if rel in {"meow-update.json", ".meow-update.lock"}:
             continue
         if any(x.lower() in {"__pycache__", "webview2", "ebwebview", ".minecraft", "logs", "_archive", ".git"}
                or x.lower().endswith(".webview2") for x in parts):

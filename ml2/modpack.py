@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import tempfile
+import threading
 import zipfile
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -79,9 +80,11 @@ def _cf_info(manifest: dict, fallback_name: str) -> dict:
 
 def _pack_path(root: Path, relative: str) -> Path:
     parts = relative.split("/")
-    if any(part in ("", ".", "..") or part.endswith((" ", ".")) or any(ch in part for ch in '\\:*?"<>|')
-           for part in parts):
-        raise PackError("整合包包含无效的文件路径。")
+    try:
+        for part in parts:
+            net.resource_filename(part)
+    except ValueError as exc:
+        raise PackError("整合包包含无效的文件路径。") from exc
     path = root.joinpath(*parts)
     if not path.resolve().is_relative_to(root.resolve()):
         raise PackError("整合包文件路径超出实例目录。")
@@ -90,10 +93,15 @@ def _pack_path(root: Path, relative: str) -> Path:
 
 def _apply_overrides(archive: zipfile.ZipFile, root: Path, folder: str) -> None:
     prefix = folder + "/"
+    seen = set()
     for entry in archive.infolist():
         if not entry.filename.startswith(prefix) or entry.is_dir():
             continue
-        out = _pack_path(root, entry.filename[len(prefix):])
+        relative = entry.filename[len(prefix):]
+        out = _pack_path(root, relative)
+        if relative.casefold() in seen:
+            raise PackError(f"整合包在 {folder} 中包含重复的文件：{relative}")
+        seen.add(relative.casefold())
         out.parent.mkdir(parents=True, exist_ok=True)
         with archive.open(entry) as src, out.open("wb") as dst:
             shutil.copyfileobj(src, dst)
@@ -101,16 +109,26 @@ def _apply_overrides(archive: zipfile.ZipFile, root: Path, folder: str) -> None:
 
 def _modrinth_jobs(index: dict, stage: Path) -> list[dict]:
     jobs = []
+    destinations = set()
     for file in index.get("files") or []:
         if (file.get("env") or {}).get("client") == "unsupported":
             continue
         dest = _pack_path(stage, str(file.get("path") or ""))
-        urls = file.get("downloads") or []
-        url = next((u for u in urls if isinstance(u, str) and urlsplit(u).scheme == "https"), "")
-        if not url:
+        key = dest.relative_to(stage).as_posix().casefold()
+        if key in destinations:
+            raise PackError(f"整合包包含重复的文件路径：{file['path']}")
+        destinations.add(key)
+        urls = [u for u in file.get("downloads") or [] if isinstance(u, str)
+                and urlsplit(u).scheme == "https" and urlsplit(u).hostname]
+        if not urls:
             raise PackError(f"整合包缺少 {dest.name} 的下载地址。")
-        jobs.append({"url": url, "dest": str(dest), "sha1": (file.get("hashes") or {}).get("sha1", ""),
-                     "size": int(file.get("fileSize") or 0)})
+        hashes = file.get("hashes") or {}
+        if not (hashes.get("sha1") or hashes.get("sha512")):
+            raise PackError(f"整合包文件 {dest.name} 缺少校验信息。")
+        if int(file.get("fileSize") or 0) < 0:
+            raise PackError(f"整合包文件 {dest.name} 的大小无效。")
+        jobs.append({"url": urls[0], "urls": urls[1:], "dest": str(dest), "sha1": hashes.get("sha1", ""),
+                     "sha512": hashes.get("sha512", ""), "size": int(file.get("fileSize") or 0)})
     return jobs
 
 
@@ -180,10 +198,13 @@ def install_archive(pack_path: Path, mc_dir: Path, *, instance_name: str | None 
                 if jobs:
                     on_log("@phase|下载整合包文件")
                     errors = []
-                    completed = [0]
+                    completed = 0
+                    progress_lock = threading.Lock()
                     def file_done(path):
-                        completed[0] += 1
-                        on_log(f"@progress|{100 * completed[0] / len(jobs):.0f}|{completed[0]}/{len(jobs)}")
+                        nonlocal completed
+                        with progress_lock:
+                            completed += 1
+                            on_log(f"@progress|{100 * completed / len(jobs):.0f}|{completed}/{len(jobs)}")
                     failed = net.download_jobs_auto(jobs, on_bytes=on_progress, on_file=file_done,
                                                      on_fail=lambda path, error: errors.append(Path(path).name))
                     if failed:
@@ -195,12 +216,16 @@ def install_archive(pack_path: Path, mc_dir: Path, *, instance_name: str | None 
                 required = [file for file in index.get("files") or [] if file.get("required", True)]
                 if required:
                     on_log("@phase|下载整合包文件")
+                destinations = set()
                 for i, file in enumerate(required, 1):
                     project_id, file_id = int(file["projectID"]), int(file["fileID"])
                     meta = net.cf_mod_file(project_id, file_id, cf_key)
                     if int(meta.get("id") or 0) != file_id:
                         raise PackError(f"找不到必需的 CurseForge 文件 {file_id}。")
-                    _pack_path(stage / "mods", str(meta.get("fileName") or ""))
+                    name = net.resource_filename(str(meta.get("fileName") or ""))
+                    if name.casefold() in destinations:
+                        raise PackError(f"整合包包含重复的文件路径：mods/{name}")
+                    destinations.add(name.casefold())
                     net.install_curseforge_file(meta, stage / "mods")
                     on_log(f"@progress|{100 * i / len(required):.0f}|{i}/{len(required)}")
                 on_log("@phase|解压整合包配置")

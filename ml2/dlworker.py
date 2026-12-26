@@ -70,9 +70,9 @@ def main() -> int:
             parent.mkdir(parents=True, exist_ok=True)
             seen.add(key)
 
-    def light(url: str, dest: Path, on_bytes, sha1: str = "", size: int = 0) -> None:
+    def light(url: str, dest: Path, on_bytes, sha1: str = "", sha512: str = "", size: int = 0) -> None:
         _mkdir(dest.parent)
-        tmp = dest.with_name(dest.name + ".part")
+        tmp = net._download_temp_path(dest)
         # 候选地址：镜像（自家 CDN / BMCLAPI）优先，失败退回官方。
         urls: list[str] = []
         try:
@@ -90,28 +90,30 @@ def main() -> int:
                     # 连接 5 秒、读 15 秒：个别镜像会挂住不回数据，卡 20 秒就把整批进度拖死。
                     with sess.get(u, timeout=(5, 15), stream=True) as resp:
                         resp.raise_for_status()
-                        digest = hashlib.sha1() if sha1 else None
+                        digests = [(hashlib.new(algorithm), expected) for algorithm, expected in
+                                   (("sha1", sha1), ("sha512", sha512)) if expected]
                         got = 0
                         with open(tmp, "wb") as fh:
                             for chunk in resp.iter_content(net._CHUNK):
                                 if not chunk:
                                     continue
                                 fh.write(chunk)
-                                if digest is not None:
+                                for digest, _ in digests:
                                     digest.update(chunk)
                                 got += len(chunk)
                                 on_bytes(got, size or got)
                         if size and got != size:
                             raise ValueError(f"长度不符：{got} != {size}")
-                        if digest is not None and digest.hexdigest() != sha1.lower():
-                            raise ValueError("sha1 校验失败")
+                        if any(digest.hexdigest() != expected.lower() for digest, expected in digests):
+                            raise ValueError("文件哈希校验失败")
                     os.replace(tmp, dest)
                     return
                 except Exception as exc:  # noqa: BLE001
                     last = exc
+                finally:
                     try:
                         tmp.unlink(missing_ok=True)
-                    except Exception:  # noqa: BLE001
+                    except OSError:
                         pass
         if last is not None:
             raise last
@@ -122,13 +124,14 @@ def main() -> int:
             sys.stdout.flush()
 
     def run(job: dict) -> tuple[str, str]:
-        url = str(job.get("url") or "")
         dest = Path(str(job.get("dest") or ""))
         acc = [0]
 
         def on_bytes(done: int, _total: int) -> None:
             # 线程内先攒着再报：每个文件都跨进程报一次字节，几千个小文件就是几千次
             # 带全局锁的 write+flush，父进程还得逐行解析——这笔开销比下载本身还贵。
+            if size:
+                done = min(done, size)
             delta = done - acc[0]
             if delta <= 0:
                 return
@@ -142,23 +145,25 @@ def main() -> int:
                 emit(f"+{buf[0]}")
                 buf[0] = 0
 
-        sha1 = str(job.get("sha1") or "")
-        size = int(job.get("size") or 0)
-        # 小于分段阈值的都走轻下载（连接复用）；大文件继续交给 net._download 做 Range 分段。
-        small = size < getattr(net, "SEGMENT_MIN", 8 * 1024 * 1024)
         try:
-            ok = False
-            if small and getattr(net, "HAS_REQUESTS", False):
+            sha1 = str(job.get("sha1") or "")
+            sha512 = str(job.get("sha512") or "")
+            size = int(job.get("size") or 0)
+            small = size < getattr(net, "SEGMENT_MIN", 8 * 1024 * 1024)
+            last = None
+            for url in net.job_urls(job):
                 try:
-                    light(url, dest, on_bytes, sha1=sha1, size=size)
-                    ok = True
-                except Exception:  # noqa: BLE001
-                    # 两个下载器都仅在校验通过后替换目标，并各自清理临时文件。
-                    # 回退时不能删除原文件，也不能删除其他进程刚写入的有效文件。
-                    pass
-            if not ok:
-                net._download(url, dest, on_bytes, sha1=sha1, size=size)
-            return ("=", str(dest))
+                    if small and getattr(net, "HAS_REQUESTS", False):
+                        try:
+                            light(url, dest, on_bytes, sha1=sha1, sha512=sha512, size=size)
+                            return ("=", str(dest))
+                        except Exception:  # noqa: BLE001
+                            pass
+                    net._download(url, dest, on_bytes, sha1=sha1, sha512=sha512, size=size)
+                    return ("=", str(dest))
+                except Exception as exc:  # noqa: BLE001
+                    last = exc
+            raise last or RuntimeError("没有下载地址")
         except Exception as exc:  # noqa: BLE001
             error = " ".join(str(exc).splitlines())
             return ("!", f"{dest}|{error}")

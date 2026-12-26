@@ -1157,7 +1157,7 @@ public sealed partial class MainWindow : Window
             }
             else
             {
-                var start = await App.Backend.StartMicrosoftAsync();
+                var start = await App.Backend.StartMicrosoftAsync(token);
                 token.ThrowIfCancellationRequested();
                 if (!start.Ok) throw new InvalidOperationException(start.Message);
                 if (!Uri.TryCreate(start.VerificationUri, UriKind.Absolute, out var url) || url.Scheme != "https")
@@ -1183,12 +1183,13 @@ public sealed partial class MainWindow : Window
                     try { await PushOnboardingAsync(new { type = "account", state = "working" }); }
                     catch (Exception ex) { App.Trace("Onboarding exchange push: " + ex.GetType().Name); }
                 });
+                var schedule = new DevicePollSchedule(start.IntervalSeconds, deadline);
                 while (true)
                 {
-                    await Task.Delay(TimeSpan.FromSeconds(Math.Max(3, start.IntervalSeconds)), token);
-                    if (DateTimeOffset.UtcNow >= deadline) throw new InvalidOperationException("验证码已过期，请重新获取。");
-                    var poll = await App.Backend.PollMicrosoftAsync(start.DeviceCode, exchangeProgress);
+                    if (!await schedule.WaitAsync(token)) throw new InvalidOperationException("验证码已过期，请重新获取。");
+                    var poll = await App.Backend.PollMicrosoftAsync(start.DeviceCode, exchangeProgress, token);
                     token.ThrowIfCancellationRequested();
+                    if (poll.SlowDown) schedule.SlowDown();
                     if (poll.Pending) continue;
                     exchangeFinished = true;
                     if (!poll.Ok) throw new InvalidOperationException(poll.Message);
@@ -1719,19 +1720,12 @@ public sealed partial class MainWindow : Window
 
     private void ApplyShellSnapshot(Snapshot snapshot)
     {
+        // GetSnapshotAsync only publishes successfully parsed full snapshots.
+        // A failed read retains its cached snapshot; an actual null account means signed out.
         var account = snapshot.Account;
-        var settled = account is not null || snapshot.Versions.Count > 0 || snapshot.Current is not null;
         Snapshot = snapshot;
         RefreshPresenceHeartbeat();
-
-        // 后端偶发返回「没有账户」的空快照时，不能把已经显示出来的账户盖回「未登录」。
-        if (account is null && _shellAccountSettled)
-        {
-            UpdateTaskDock();
-            return;
-        }
-
-        if (settled) _shellAccountSettled = true;
+        _shellAccountSettled = true;
         HideStartupMask();
         AccountName.Text = string.IsNullOrWhiteSpace(account?.Name) ? "未登录" : account.Name;
         AccountType.Text = account?.TypeDisplay ?? "还没有账户";

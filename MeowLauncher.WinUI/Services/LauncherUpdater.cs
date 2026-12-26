@@ -157,6 +157,9 @@ public static class LauncherUpdater
                 using var doc = JsonDocument.Parse(File.ReadAllText(result));
                 var ok = doc.RootElement.GetProperty("ok").GetBoolean();
                 if (!ok) TaskCenter.PostMessage("启动器更新未完成", doc.RootElement.GetProperty("message").GetString() ?? "请重新检查更新。", "更新");
+                else if (doc.RootElement.TryGetProperty("warning", out var warning)
+                    && !string.IsNullOrWhiteSpace(warning.GetString()))
+                    TaskCenter.PostMessage("启动器更新已完成（记录未完整保存）", warning.GetString()!, "更新");
                 File.WriteAllText(Path.Combine(dir, "reported"), DateTime.UtcNow.ToString("O"));
             }
         }

@@ -209,9 +209,9 @@ public sealed partial class BackendClient
         }
     }
 
-    public async Task<BackendResult> ToggleModAsync(string file)
+    public async Task<BackendResult> ToggleModAsync(string file, string versionId, string root, string expectedRun)
     {
-        var result = await RunAsync($"--toggle-mod \"{file}\"", TimeSpan.FromSeconds(20));
+        var result = await RunAsync($"--toggle-mod \"{file}\" \"{versionId}\" \"{expectedRun}\"", TimeSpan.FromSeconds(20), gameDir: root);
         return ParseActionResult(result);
     }
 
@@ -259,9 +259,9 @@ public sealed partial class BackendClient
     }
 
     /// <summary>把本地 .zip/.jar 数据包装进某个存档的 datapacks（重名拒绝，不覆盖）。</summary>
-    public async Task<BackendResult> InstallDatapackAsync(string versionId, string save, string source)
+    public async Task<BackendResult> InstallDatapackAsync(string versionId, string save, string source, string gameRoot, string expectedRun)
     {
-        var result = await RunAsync($"--datapack-install \"{versionId}\" \"{save}\" \"{source}\"", TimeSpan.FromSeconds(60));
+        var result = await RunAsync($"--datapack-install \"{versionId}\" \"{save}\" \"{source}\" \"{expectedRun}\"", TimeSpan.FromSeconds(60), gameDir: gameRoot);
         return ParseActionResult(result);
     }
 
@@ -279,18 +279,18 @@ public sealed partial class BackendClient
         return ParseActionResult(result);
     }
 
-    public async Task<BackendResult> DeleteModAsync(string file)
+    public async Task<BackendResult> DeleteModAsync(string file, string versionId, string root, string expectedRun)
     {
-        var result = await RunAsync($"--delete-mod \"{file}\"", TimeSpan.FromSeconds(20));
+        var result = await RunAsync($"--delete-mod \"{file}\" \"{versionId}\" \"{expectedRun}\"", TimeSpan.FromSeconds(20), gameDir: root);
         return ParseActionResult(result);
     }
 
     /// <summary>导入本地资源：kind = mod / resourcepack / shaderpack / world，后端负责建目录和重名处理。</summary>
-    public async Task<BackendResult> ImportAssetAsync(string kind, string versionId, string source, string gameDir = "")
+    public async Task<BackendResult> ImportAssetAsync(string kind, string versionId, string source, string gameDir, string expectedRun)
     {
         if (string.IsNullOrWhiteSpace(source)) return new BackendResult(false, "没有选择文件。");
         var result = await RunAsync(
-            $"--import-asset \"{kind}\" \"{versionId}\" \"{source}\"",
+            $"--import-asset \"{kind}\" \"{versionId}\" \"{source}\" \"{expectedRun}\"",
             TimeSpan.FromMinutes(10), gameDir: gameDir);
         return ParseActionResult(result);
     }
@@ -668,9 +668,9 @@ public sealed partial class BackendClient
         return ParseActionResult(result);
     }
 
-    public async Task<MicrosoftStartResult> StartMicrosoftAsync()
+    public async Task<MicrosoftStartResult> StartMicrosoftAsync(CancellationToken cancellationToken = default)
     {
-        var result = await RunAsync("--ms-start", TimeSpan.FromSeconds(40));
+        var result = await RunAsync("--ms-start", TimeSpan.FromSeconds(40), cancellationToken: cancellationToken);
         if (!result.Success)
         {
             return new MicrosoftStartResult(false, result.Error, "", "", "", 5, 0);
@@ -687,6 +687,9 @@ public sealed partial class BackendClient
             string uri = root.TryGetProperty("verification_uri", out var uriEl) ? uriEl.GetString() ?? "" : "";
             int interval = root.TryGetProperty("interval", out var intEl) ? intEl.GetInt32() : 5;
             int expires = root.TryGetProperty("expires_in", out var expEl) ? expEl.GetInt32() : 900;
+            if (ok && (string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(device) || expires <= 0
+                    || !Uri.TryCreate(uri, UriKind.Absolute, out var verification) || verification.Scheme != Uri.UriSchemeHttps))
+                return new MicrosoftStartResult(false, "微软返回的设备码信息不完整，请重新获取。", "", "", "", 5, 0);
             return new MicrosoftStartResult(ok, message, code, device, uri, Math.Max(3, interval), expires);
         }
         catch (Exception ex)
@@ -695,10 +698,11 @@ public sealed partial class BackendClient
         }
     }
 
-    public async Task<MicrosoftPollResult> PollMicrosoftAsync(string deviceCode, IProgress<string>? progress = null)
+    public async Task<MicrosoftPollResult> PollMicrosoftAsync(string deviceCode, IProgress<string>? progress = null,
+        CancellationToken cancellationToken = default)
     {
         var result = await RunAsync($"--ms-poll \"{deviceCode}\"" + (progress is null ? "" : " --progress"),
-            TimeSpan.FromSeconds(40), progress is null ? null : progress.Report);
+            TimeSpan.FromMinutes(5), progress is null ? null : progress.Report, cancellationToken: cancellationToken);
         if (!result.Success)
         {
             return new MicrosoftPollResult(false, false, result.Error, "");
@@ -712,7 +716,8 @@ public sealed partial class BackendClient
             bool pending = root.TryGetProperty("pending", out var pendEl) && pendEl.GetBoolean();
             string message = root.TryGetProperty("message", out var msgEl) ? msgEl.GetString() ?? "" : "";
             string name = root.TryGetProperty("name", out var nameEl) ? nameEl.GetString() ?? "" : "";
-            return new MicrosoftPollResult(ok, pending, message, name);
+            return new MicrosoftPollResult(ok, pending, message, name,
+                root.TryGetProperty("slowDown", out var slow) && slow.ValueKind == JsonValueKind.True);
         }
         catch (Exception ex)
         {
@@ -1746,9 +1751,9 @@ public sealed partial class BackendClient
         catch (JsonException) { return none; }
     }
 
-    public async Task<PacksResult?> GetPacksAsync(string versionId)
+    public async Task<PacksResult?> GetPacksAsync(string versionId, string gameRoot)
     {
-        var result = await RunAsync($"--packs \"{versionId}\"", TimeSpan.FromSeconds(25));
+        var result = await RunAsync($"--packs \"{versionId}\"", TimeSpan.FromSeconds(25), gameDir: gameRoot);
         if (!result.Success)
         {
             return new PacksResult { Ok = false, Dir = result.Error };
@@ -2466,7 +2471,7 @@ public sealed record MicrosoftStartResult(
     bool Ok, string Message, string UserCode, string DeviceCode,
     string VerificationUri, int IntervalSeconds, int ExpiresInSeconds);
 
-public sealed record MicrosoftPollResult(bool Ok, bool Pending, string Message, string Name);
+public sealed record MicrosoftPollResult(bool Ok, bool Pending, string Message, string Name, bool SlowDown = false);
 
 public sealed record OnlineFileInfo(
     string Id, string Name, string Version, string Game, string Loader, string FileName,

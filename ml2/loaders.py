@@ -456,10 +456,17 @@ def _prefetch_horizon_release(on_log, on_progress) -> Path:
     from ml2 import horizon
     root = horizon.horizon_root() / "release"
     root.mkdir(parents=True, exist_ok=True)
+    from ml2.filelock import writer_lock
+    from tempfile import TemporaryDirectory
+    with writer_lock(root / ".meow-refresh.lock"), TemporaryDirectory(prefix=".refresh-", dir=root) as tmp:
+        return _refresh_horizon_release(horizon, root, Path(tmp), on_log, on_progress)
+
+
+def _refresh_horizon_release(horizon, root, staging, on_log, on_progress):
     base = f"https://github.com/horizon-rust/horizon/releases/download/{horizon.TAG}"
     package = root / horizon.ASSET_NAME
     sums, sig = root / "SHA256SUMS", root / "SHA256SUMS.sig"
-    pending, pending_sig = root / "SHA256SUMS.new", root / "SHA256SUMS.sig.new"
+    pending, pending_sig = staging / sums.name, staging / sig.name
     last = None
     for source in net.github_candidates(base):
         route = "GitHub 加速" if source != base else "GitHub 原址"
@@ -468,14 +475,33 @@ def _prefetch_horizon_release(on_log, on_progress) -> Path:
             net._download(source + "/SHA256SUMS", pending, official_only=True)
             net._download(source + "/SHA256SUMS.sig", pending_sig, official_only=True)
             expected = horizon.verified_asset_sha256(pending.read_bytes(), pending_sig.read_bytes())
-            if not package.is_file() or horizon._sha256_file(package) != expected:
+            needs_package = not package.is_file() or horizon._sha256_file(package) != expected
+            if needs_package:
                 on_log(f"[下载] Horizon 安装包 · {route}")
-                net._download(source + "/" + package.name, package, on_progress,
+                net._download(source + "/" + package.name, staging / package.name, on_progress,
                               sha256=expected, official_only=True)
             else:
                 on_log("[下载] 复用已校验的 Horizon 安装包")
-            os.replace(pending, sums)
-            os.replace(pending_sig, sig)
+            # Publish the large archive last; if replacement is blocked, keep the old verified trio.
+            with horizon.release_cache_lock(root):
+                changed = []
+                try:
+                    for candidate, target in ((pending, sums), (pending_sig, sig)):
+                        backup = None
+                        if target.exists():
+                            backup = staging / (target.name + ".previous")
+                            shutil.copyfile(target, backup)
+                        os.replace(candidate, target)
+                        changed.append((target, backup))
+                    if needs_package:
+                        os.replace(staging / package.name, package)
+                except BaseException:
+                    for target, backup in reversed(changed):
+                        if backup is not None:
+                            os.replace(backup, target)
+                        else:
+                            target.unlink(missing_ok=True)
+                    raise
             return package
         except Exception as exc:
             last = exc

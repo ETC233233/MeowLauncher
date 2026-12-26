@@ -52,6 +52,17 @@ public class TaskEntry : INotifyPropertyChanged
     internal (string Version, string Root, DateTimeOffset Started)? LaunchTarget { get; set; }
     public Visibility DoctorVisibility => LaunchTarget.HasValue ? Visibility.Visible : Visibility.Collapsed;
 
+    internal InstallRetrySlot? InstallRetry { get; set; }
+    public Visibility InstallRetryVisibility => InstallRetry?.Available(Status) == true
+        ? Visibility.Visible : Visibility.Collapsed;
+
+    internal VersionInstallRequest? TakeInstallRetry()
+    {
+        var request = InstallRetry?.Take(Status);
+        if (request is not null) OnPropertyChanged(nameof(InstallRetryVisibility));
+        return request;
+    }
+
     public string ErrorCodeText => Failure is null ? "" : $"错误码 {Failure.Code}";
 
     public override string ToString() => Title;
@@ -97,6 +108,7 @@ public class TaskEntry : INotifyPropertyChanged
             OnPropertyChanged();
             OnPropertyChanged(nameof(IsActive));
             OnPropertyChanged(nameof(DoctorVisibility));
+            OnPropertyChanged(nameof(InstallRetryVisibility));
             OnPropertyChanged(nameof(StepsVisibility));
         }
     }
