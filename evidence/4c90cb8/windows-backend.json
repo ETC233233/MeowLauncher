@@ -1,0 +1,16 @@
+{
+  "run_id": 51958690252,
+  "job_id": 160646751231,
+  "head": "4c90cb8082e33974db06602e70dcf2f578d8c5b2",
+  "failed_step": "Check backend",
+  "diagnostics": [
+    "2026-12-26T14:09:13.0900025Z FAIL: test_normal_user_exact_custom_location_and_no_reinstall (test_java_install_choice.JavaInstaller.test_normal_user_exact_custom_location_and_no_reinstall)",
+    "2026-12-26T14:09:13.0906880Z   File \"D:\\a\\MeowLauncher\\MeowLauncher\\tools\\test_java_install_choice.py\", line 72, in test_normal_user_exact_custom_location_and_no_reinstall",
+    "2026-12-26T14:09:13.0908536Z AssertionError: WindowsPath('C:/Users/runneradmin/AppData/Local/Temp/tmp63updi_[46 chars]exe') != WindowsPath('C:/Users/RUNNER~1/AppData/Local/Temp/tmp63updi_z/我[43 chars]exe')",
+    "2026-12-26T14:09:13.0909746Z FAIL: test_real_vendor_runtime_via_sidecar_custom_install (test_java_install_choice.WindowsJavaSmoke.test_real_vendor_runtime_via_sidecar_custom_install)",
+    "2026-12-26T14:09:13.0911144Z   File \"D:\\a\\MeowLauncher\\MeowLauncher\\tools\\test_java_install_choice.py\", line 192, in test_real_vendor_runtime_via_sidecar_custom_install",
+    "2026-12-26T14:09:13.0912117Z AssertionError: False is not true : {'ok': False, 'code': 'invalid_runtime', 'message': '运行时自检未通过：非零退出状态'}",
+    "2026-12-26T14:09:13.0912798Z Ran 112 tests in 57.334s",
+    "2026-12-26T14:09:13.0913107Z FAILED (failures=2)"
+  ]
+}

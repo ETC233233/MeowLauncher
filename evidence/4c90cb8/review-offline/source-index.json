@@ -1,0 +1,3007 @@
+{
+  "meaning": "Static source index only; not proof of exercising a control.",
+  "surfaces": [
+    {
+      "file": "MeowLauncher.WinUI/Controls/InstancePicker.xaml",
+      "kind": "UserControl",
+      "actions": [
+        {
+          "kind": "TextBox",
+          "name": "FilterBox",
+          "label": "搜索实例",
+          "handlers": {
+            "TextChanged": "FilterBox_TextChanged"
+          }
+        },
+        {
+          "kind": "ListView",
+          "name": "List",
+          "label": null,
+          "handlers": {
+            "ItemClick": "List_ItemClick"
+          }
+        }
+      ]
+    },
+    {
+      "file": "MeowLauncher.WinUI/Controls/InstanceSwitcher.xaml",
+      "kind": "UserControl",
+      "actions": [
+        {
+          "kind": "Button",
+          "name": "ManageAllButton",
+          "label": "管理全部实例",
+          "handlers": {
+            "Click": "ManageAll_Click"
+          }
+        }
+      ]
+    },
+    {
+      "file": "MeowLauncher.WinUI/Controls/LaunchExtraPanel.xaml",
+      "kind": "UserControl",
+      "actions": [
+        {
+          "kind": "NumberBox",
+          "name": "WidthBox",
+          "label": null,
+          "handlers": {
+            "ValueChanged": "AnyChanged2"
+          }
+        },
+        {
+          "kind": "NumberBox",
+          "name": "HeightBox",
+          "label": null,
+          "handlers": {
+            "ValueChanged": "AnyChanged2"
+          }
+        },
+        {
+          "kind": "ToggleSwitch",
+          "name": "FullscreenSwitch",
+          "label": "全屏游戏窗口",
+          "handlers": {
+            "Toggled": "AnyChanged"
+          }
+        },
+        {
+          "kind": "TextBox",
+          "name": "ServerBox",
+          "label": null,
+          "handlers": {
+            "TextChanged": "AnyChanged3"
+          }
+        },
+        {
+          "kind": "ComboBox",
+          "name": "PriorityBox",
+          "label": null,
+          "handlers": {
+            "SelectionChanged": "AnyChanged4"
+          }
+        },
+        {
+          "kind": "TextBox",
+          "name": "GameArgsBox",
+          "label": null,
+          "handlers": {
+            "TextChanged": "AnyChanged3"
+          }
+        },
+        {
+          "kind": "TextBox",
+          "name": "EnvBox",
+          "label": null,
+          "handlers": {
+            "TextChanged": "AnyChanged3"
+          }
+        },
+        {
+          "kind": "TextBox",
+          "name": "WrapperBox",
+          "label": null,
+          "handlers": {
+            "TextChanged": "AnyChanged3"
+          }
+        }
+      ]
+    },
+    {
+      "file": "MeowLauncher.WinUI/Controls/NotificationToastCard.xaml",
+      "kind": "UserControl",
+      "actions": [
+        {
+          "kind": "Button",
+          "name": "CloseButton",
+          "label": "关闭通知",
+          "handlers": {
+            "Click": "Close_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "DeclineButton",
+          "label": "拒绝",
+          "handlers": {
+            "Click": "Decline_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "PrimaryButton",
+          "label": null,
+          "handlers": {
+            "Click": "Primary_Click"
+          }
+        }
+      ]
+    },
+    {
+      "file": "MeowLauncher.WinUI/Controls/PageSearchBox.xaml",
+      "kind": "UserControl",
+      "actions": [
+        {
+          "kind": "AutoSuggestBox",
+          "name": "Box",
+          "label": null,
+          "handlers": {
+            "TextChanged": "Box_TextChanged",
+            "QuerySubmitted": "Box_QuerySubmitted"
+          }
+        }
+      ]
+    },
+    {
+      "file": "MeowLauncher.WinUI/Controls/TaskIsland.xaml",
+      "kind": "UserControl",
+      "actions": [
+        {
+          "kind": "Button",
+          "name": "Trigger",
+          "label": "打开任务与通知",
+          "handlers": {
+            "Click": "Trigger_Click"
+          }
+        }
+      ]
+    },
+    {
+      "file": "MeowLauncher.WinUI/MainWindow.xaml",
+      "kind": "Window",
+      "actions": [
+        {
+          "kind": "Grid",
+          "name": "RootGrid",
+          "label": null,
+          "handlers": {
+            "KeyDown": "RootGrid_KeyDown"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "MenuToggleButton",
+          "label": "菜单",
+          "handlers": {
+            "Click": "MenuToggle_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "BackButton",
+          "label": "返回",
+          "handlers": {
+            "Click": "Back_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "SearchTrigger",
+          "label": "搜索",
+          "handlers": {
+            "Click": "OpenSpotlight_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "AccountButton",
+          "label": "账户",
+          "handlers": {
+            "Click": "AccountButton_Click"
+          }
+        },
+        {
+          "kind": "ToggleButton",
+          "name": "NavHome",
+          "label": "主页",
+          "handlers": {
+            "Click": "Nav_Click"
+          }
+        },
+        {
+          "kind": "ToggleButton",
+          "name": "NavGet",
+          "label": "获取",
+          "handlers": {
+            "Click": "Nav_Click"
+          }
+        },
+        {
+          "kind": "ToggleButton",
+          "name": "NavVersions",
+          "label": "全部实例",
+          "handlers": {
+            "Click": "Nav_Click"
+          }
+        },
+        {
+          "kind": "ToggleButton",
+          "name": "NavInstance",
+          "label": "实例",
+          "handlers": {
+            "Click": "Nav_Click"
+          }
+        },
+        {
+          "kind": "ToggleButton",
+          "name": "NavAccount",
+          "label": "账户",
+          "handlers": {
+            "Click": "Nav_Click"
+          }
+        },
+        {
+          "kind": "ToggleButton",
+          "name": "NavRoom",
+          "label": "联机",
+          "handlers": {
+            "Click": "Nav_Click"
+          }
+        },
+        {
+          "kind": "ToggleButton",
+          "name": "NavSettings",
+          "label": "设置",
+          "handlers": {
+            "Click": "Nav_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "ViewAllTaskButton",
+          "label": "查看全部任务与通知",
+          "handlers": {
+            "Click": "ViewAllTasks_Click"
+          }
+        },
+        {
+          "kind": "Rectangle",
+          "name": "SpotlightBackdrop",
+          "label": null,
+          "handlers": {
+            "Tapped": "CloseSpotlight_Tapped"
+          }
+        },
+        {
+          "kind": "AutoSuggestBox",
+          "name": "SearchBox",
+          "label": null,
+          "handlers": {
+            "TextChanged": "SearchBox_TextChanged",
+            "QuerySubmitted": "SearchBox_QuerySubmitted",
+            "KeyDown": "SearchBox_KeyDown"
+          }
+        },
+        {
+          "kind": "ListView",
+          "name": "SpotlightResults",
+          "label": null,
+          "handlers": {
+            "ItemClick": "SpotlightResults_ItemClick"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "CrashToastOpenLogs",
+          "label": "打开日志目录",
+          "handlers": {
+            "Click": "CrashToastOpenLogs_Click"
+          }
+        }
+      ]
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/AccountPage.xaml",
+      "kind": "Page",
+      "actions": [
+        {
+          "kind": "TextBlock",
+          "name": "CrumbRoot",
+          "label": "账户",
+          "handlers": {
+            "Tapped": "CrumbRoot_Tapped"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "HeaderBackButton",
+          "label": "返回账户",
+          "handlers": {
+            "Click": "BackToRoot_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "InfoToggleRow",
+          "label": "玩家档案",
+          "handlers": {
+            "Click": "InfoToggle_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "RenameRow",
+          "label": "更改玩家名称",
+          "handlers": {
+            "Click": "Rename_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "FriendsRow",
+          "label": "好友",
+          "handlers": {
+            "Click": "FriendsEntry_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "SkinRow",
+          "label": "皮肤与披风",
+          "handlers": {
+            "Click": "SkinEntry_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "LogoutRow",
+          "label": "退出账户",
+          "handlers": {
+            "Click": "Logout_Click",
+            "DoubleTapped": "Logout_DoubleTapped"
+          }
+        },
+        {
+          "kind": "ToggleSwitch",
+          "name": "PermFriendsSwitch",
+          "label": "好友请求",
+          "handlers": {
+            "Toggled": "Perm_Toggled"
+          }
+        },
+        {
+          "kind": "ToggleSwitch",
+          "name": "PermInvitesSwitch",
+          "label": "加入邀请",
+          "handlers": {
+            "Toggled": "Perm_Toggled"
+          }
+        },
+        {
+          "kind": "ToggleSwitch",
+          "name": "PermProfanitySwitch",
+          "label": "聊天过滤",
+          "handlers": {
+            "Toggled": "Perm_Toggled"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "PermsReloginButton",
+          "label": "重新登录 Microsoft 账户",
+          "handlers": {
+            "Click": "AddMicrosoft_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "AddAccountButton",
+          "label": "添加账户",
+          "handlers": {
+            "Click": "AddAccountMenu_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "SkinRefreshButton",
+          "label": "刷新皮肤与披风",
+          "handlers": {
+            "Click": "SkinRefresh_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "ClassicRow",
+          "label": "皮肤模型：经典 Steve",
+          "handlers": {
+            "Click": "Variant_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "SlimRow",
+          "label": "皮肤模型：纤细 Alex",
+          "handlers": {
+            "Click": "Variant_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "UploadSkinButton",
+          "label": "上传皮肤",
+          "handlers": {
+            "Click": "UploadSkin_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "ResetSkinButton",
+          "label": "重置皮肤",
+          "handlers": {
+            "Click": "ResetSkin_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "重试读取档案",
+          "handlers": {
+            "Click": "RefreshProfile_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "ReloginButton",
+          "label": "重新登录正版账户",
+          "handlers": {
+            "Click": "AddMicrosoft_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "管理我的档案",
+          "handlers": {
+            "Click": "OpenMinecraftProfile_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "FriendsRefreshButton",
+          "label": "刷新好友列表",
+          "handlers": {
+            "Click": "RefreshFriends_Click"
+          }
+        },
+        {
+          "kind": "ToggleSwitch",
+          "name": "LauncherPresenceSwitch",
+          "label": "在线状态显示",
+          "handlers": {
+            "Toggled": "LauncherPresence_Toggled"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "AddFriendButton",
+          "label": "发送好友请求",
+          "handlers": {
+            "Click": "AddFriend_Click"
+          }
+        }
+      ]
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/AssetsPage.xaml",
+      "kind": "Page",
+      "actions": [
+        {
+          "kind": "Button",
+          "name": "RefreshButton",
+          "label": "刷新实例内容",
+          "handlers": {
+            "Click": "Refresh_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "ImportButton",
+          "label": "导入本地内容",
+          "handlers": {
+            "Click": "Import_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "OpenFolderButton",
+          "label": "打开实例资源目录",
+          "handlers": {
+            "Click": "OpenFolder_Click"
+          }
+        },
+        {
+          "kind": "StackPanel",
+          "name": "FiltersPanel",
+          "label": null,
+          "handlers": {
+            "KeyDown": "ChipGroup_KeyDown"
+          }
+        },
+        {
+          "kind": "RadioButton",
+          "name": "TabPacks",
+          "label": "筛选：资源包",
+          "handlers": {
+            "Checked": "Tab_Checked"
+          }
+        },
+        {
+          "kind": "RadioButton",
+          "name": "TabShaders",
+          "label": "筛选：光影",
+          "handlers": {
+            "Checked": "Tab_Checked"
+          }
+        },
+        {
+          "kind": "RadioButton",
+          "name": "TabWorlds",
+          "label": "筛选：存档",
+          "handlers": {
+            "Checked": "Tab_Checked"
+          }
+        },
+        {
+          "kind": "RadioButton",
+          "name": "TabShots",
+          "label": "筛选：截图",
+          "handlers": {
+            "Checked": "Tab_Checked"
+          }
+        },
+        {
+          "kind": "ListView",
+          "name": "PackList",
+          "label": null,
+          "handlers": {
+            "ItemClick": "PackList_ItemClick"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "导入数据包到这个存档",
+          "handlers": {
+            "Click": "ImportDatapack_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "SelectInstanceButton",
+          "label": "前往选择实例",
+          "handlers": {
+            "Click": "SelectInstance_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "RetryButton",
+          "label": "重新读取实例资源",
+          "handlers": {
+            "Click": "Retry_Click"
+          }
+        }
+      ]
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/DownloadDetailPage.xaml",
+      "kind": "Page",
+      "actions": [
+        {
+          "kind": "TextBox",
+          "name": "InstanceName",
+          "label": null,
+          "handlers": {
+            "TextChanged": "InstanceName_TextChanged"
+          }
+        },
+        {
+          "kind": "ComboBox",
+          "name": "DetailDir",
+          "label": null,
+          "handlers": {
+            "SelectionChanged": "DetailDir_SelectionChanged"
+          }
+        },
+        {
+          "kind": "ComboBox",
+          "name": "DetailSource",
+          "label": null,
+          "handlers": {
+            "SelectionChanged": "DetailSource_SelectionChanged"
+          }
+        },
+        {
+          "kind": "ListView",
+          "name": "DetailLoaderList",
+          "label": null,
+          "handlers": {
+            "ItemClick": "DetailLoader_ItemClick"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "DetailLoaderRetry",
+          "label": "重试",
+          "handlers": {
+            "Click": "DetailLoaderRetry_Click"
+          }
+        },
+        {
+          "kind": "ComboBox",
+          "name": "DetailLoaderVersion",
+          "label": null,
+          "handlers": {
+            "SelectionChanged": "DetailLoaderVersion_SelectionChanged"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "RefreshForgeButton",
+          "label": "刷新 Forge 版本",
+          "handlers": {
+            "Click": "RefreshForge_Click"
+          }
+        },
+        {
+          "kind": "ComboBox",
+          "name": "DetailPrereq",
+          "label": "选择 API",
+          "handlers": {
+            "SelectionChanged": "DetailPrereq_SelectionChanged"
+          }
+        },
+        {
+          "kind": "ComboBox",
+          "name": "DetailPrereqVersion",
+          "label": "API 版本",
+          "handlers": {
+            "SelectionChanged": "DetailPrereqVersion_SelectionChanged"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "DetailPrereqRetry",
+          "label": "重试",
+          "handlers": {
+            "Click": "DetailPrereqRetry_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "DetailInstall",
+          "label": "开始下载并安装此版本",
+          "handlers": {
+            "Click": "DetailInstall_Click"
+          }
+        }
+      ]
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/DownloadPage.xaml",
+      "kind": "Page",
+      "actions": [
+        {
+          "kind": "Button",
+          "name": "CatRelease",
+          "label": "正式版",
+          "handlers": {
+            "Click": "Cat_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "CatSnapshot",
+          "label": "快照",
+          "handlers": {
+            "Click": "Cat_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "CatAncient",
+          "label": "远古版",
+          "handlers": {
+            "Click": "Cat_Click"
+          }
+        },
+        {
+          "kind": "ListView",
+          "name": "NavList",
+          "label": null,
+          "handlers": {
+            "ItemClick": "Nav_ItemClick"
+          }
+        },
+        {
+          "kind": "ComboBox",
+          "name": "SourceBox",
+          "label": null,
+          "handlers": {
+            "SelectionChanged": "SourceBox_SelectionChanged"
+          }
+        },
+        {
+          "kind": "ListView",
+          "name": "VersionList",
+          "label": null,
+          "handlers": {
+            "ItemClick": "Version_RowClick"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "EmptyAction",
+          "label": "重新读取清单",
+          "handlers": {
+            "Click": "EmptyAction_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "重新读取 Mojang 版本清单",
+          "handlers": {
+            "Click": "Refresh_Click"
+          }
+        }
+      ]
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/GetPage.xaml",
+      "kind": "Page",
+      "actions": [
+        {
+          "kind": "Grid",
+          "name": null,
+          "label": null,
+          "handlers": {
+            "Drop": "Pack_Drop"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "ImportPackButton",
+          "label": null,
+          "handlers": {
+            "Click": "ImportPack_Click"
+          }
+        },
+        {
+          "kind": "ToggleButton",
+          "name": "TabDownload",
+          "label": "下载版本",
+          "handlers": {
+            "Click": "Tab_Click"
+          }
+        },
+        {
+          "kind": "ToggleButton",
+          "name": "TabOnline",
+          "label": "在线资源",
+          "handlers": {
+            "Click": "Tab_Click"
+          }
+        },
+        {
+          "kind": "ToggleButton",
+          "name": "SrcModrinth",
+          "label": "数据源：Modrinth",
+          "handlers": {
+            "Click": "Source_Click"
+          }
+        },
+        {
+          "kind": "RadioMenuFlyoutItem",
+          "name": "OptModrinthMcim",
+          "label": "MCIM 镜像",
+          "handlers": {
+            "Click": "SourceOption_Click"
+          }
+        },
+        {
+          "kind": "RadioMenuFlyoutItem",
+          "name": "OptModrinthOfficial",
+          "label": "官方",
+          "handlers": {
+            "Click": "SourceOption_Click"
+          }
+        },
+        {
+          "kind": "ToggleButton",
+          "name": "SrcCurseForge",
+          "label": "数据源：CurseForge",
+          "handlers": {
+            "Click": "Source_Click"
+          }
+        },
+        {
+          "kind": "RadioMenuFlyoutItem",
+          "name": "OptCfMcim",
+          "label": "MCIM 镜像",
+          "handlers": {
+            "Click": "SourceOption_Click"
+          }
+        },
+        {
+          "kind": "RadioMenuFlyoutItem",
+          "name": "OptCfMeow",
+          "label": "MeowAPI",
+          "handlers": {
+            "Click": "SourceOption_Click"
+          }
+        },
+        {
+          "kind": "RadioMenuFlyoutItem",
+          "name": "OptCfOfficial",
+          "label": "官方（需 API Key）",
+          "handlers": {
+            "Click": "SourceOption_Click"
+          }
+        }
+      ]
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/HomePage.xaml",
+      "kind": "Page",
+      "actions": [
+        {
+          "kind": "Button",
+          "name": "TabContinue",
+          "label": "切换到继续玩",
+          "handlers": {
+            "Click": "TabContinue_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "TabBoard",
+          "label": "切换到组件板",
+          "handlers": {
+            "Click": "TabBoard_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "RefreshButton",
+          "label": "刷新主页",
+          "handlers": {
+            "Click": "Refresh_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "LayoutButton",
+          "label": "切换布局编辑",
+          "handlers": {
+            "Click": "LayoutButton_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "ContinueLaunchButton",
+          "label": "启动当前实例",
+          "handlers": {
+            "Click": "ContinueLaunch_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "管理全部实例",
+          "handlers": {
+            "Click": "ContinueManageAll_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "ContinueAddButton",
+          "label": "添加第一个实例",
+          "handlers": {
+            "Click": "ContinueAdd_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "ContinueSettingsButton",
+          "label": "打开实例设置",
+          "handlers": {
+            "Click": "ContinueSettings_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "RecentAllButton",
+          "label": "查看全部实例",
+          "handlers": {
+            "Click": "RecentAll_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "打开皮肤与披风",
+          "handlers": {
+            "Click": "AccountSkin_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "打开账户页",
+          "handlers": {
+            "Click": "AccountManage_Click"
+          }
+        },
+        {
+          "kind": "Border",
+          "name": "InstanceCard",
+          "label": "当前实例",
+          "handlers": {
+            "Tapped": "InstanceCard_Tapped"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "下载新实例",
+          "handlers": {
+            "Click": "InstanceEmptyDownload_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "选择已有文件夹",
+          "handlers": {
+            "Click": "InstanceEmptyPickFolder_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "下载新实例",
+          "handlers": {
+            "Click": "InstanceEmptyDownload_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "选择已有文件夹",
+          "handlers": {
+            "Click": "InstanceEmptyPickFolder_Click"
+          }
+        },
+        {
+          "kind": "Border",
+          "name": "ProfileCard",
+          "label": "玩家档案",
+          "handlers": {
+            "Tapped": "ProfileCard_Tapped"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "新建用户",
+          "handlers": {
+            "Click": "ProfileEmptyAdd_Click"
+          }
+        },
+        {
+          "kind": "Border",
+          "name": "MediaCard",
+          "label": "系统媒体",
+          "handlers": {
+            "Tapped": "MediaCard_Tapped"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "MediaPrev4",
+          "label": "上一首",
+          "handlers": {
+            "Click": "MediaPrev_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "MediaPlay4",
+          "label": "播放或暂停",
+          "handlers": {
+            "Click": "MediaPlay_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "MediaNext4",
+          "label": "下一首",
+          "handlers": {
+            "Click": "MediaNext_Click"
+          }
+        },
+        {
+          "kind": "Border",
+          "name": "ShotsCard",
+          "label": "截图墙",
+          "handlers": {
+            "Tapped": "OpenShots_Tapped"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "QuickDownload1",
+          "label": "打开下载页",
+          "handlers": {
+            "Click": "Quick_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "QuickDownload2",
+          "label": "打开下载页",
+          "handlers": {
+            "Click": "Quick_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "QuickMods2",
+          "label": "打开模组页",
+          "handlers": {
+            "Click": "Quick_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "QuickVersions2",
+          "label": "打开版本页",
+          "handlers": {
+            "Click": "Quick_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "QuickShots2",
+          "label": "打开截图",
+          "handlers": {
+            "Click": "Quick_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "QuickDownload4",
+          "label": "打开下载页",
+          "handlers": {
+            "Click": "Quick_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "QuickMods4",
+          "label": "打开模组页",
+          "handlers": {
+            "Click": "Quick_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "QuickVersions4",
+          "label": "打开版本页",
+          "handlers": {
+            "Click": "Quick_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "QuickShots4",
+          "label": "打开截图",
+          "handlers": {
+            "Click": "Quick_Click"
+          }
+        },
+        {
+          "kind": "Border",
+          "name": "TasksCard",
+          "label": "任务",
+          "handlers": {
+            "Tapped": "OpenTasks_Tapped"
+          }
+        },
+        {
+          "kind": "Border",
+          "name": "TipCard",
+          "label": "每日一帖",
+          "handlers": {
+            "Tapped": "OpenWiki_Tapped"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "PinnedMore4",
+          "label": "打开版本管理",
+          "handlers": {
+            "Click": "PinnedMore_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "RetryButton",
+          "label": "重新读取本机数据",
+          "handlers": {
+            "Click": "Retry_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "AddWidgetBtn",
+          "label": "添加小组件",
+          "handlers": {
+            "Click": "AddWidget_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "ResetLayoutBtn",
+          "label": "恢复默认布局",
+          "handlers": {
+            "Click": "ResetLayout_Click"
+          }
+        }
+      ]
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/InstancePage.xaml",
+      "kind": "Page",
+      "actions": [
+        {
+          "kind": "Button",
+          "name": "AllInstancesButton",
+          "label": "打开全部实例",
+          "handlers": {
+            "Click": "AllInstances_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "DoctorButton",
+          "label": "Meow Doctor 诊断当前实例",
+          "handlers": {
+            "Click": "Doctor_Click"
+          }
+        },
+        {
+          "kind": "ToggleButton",
+          "name": "TabMods",
+          "label": "Mod 管理",
+          "handlers": {
+            "Click": "Tab_Click"
+          }
+        },
+        {
+          "kind": "ToggleButton",
+          "name": "TabResourcepack",
+          "label": "资源包",
+          "handlers": {
+            "Click": "Tab_Click"
+          }
+        },
+        {
+          "kind": "ToggleButton",
+          "name": "TabShaderpack",
+          "label": "光影",
+          "handlers": {
+            "Click": "Tab_Click"
+          }
+        },
+        {
+          "kind": "ToggleButton",
+          "name": "TabWorld",
+          "label": "存档",
+          "handlers": {
+            "Click": "Tab_Click"
+          }
+        },
+        {
+          "kind": "ToggleButton",
+          "name": "TabScreenshot",
+          "label": "截图",
+          "handlers": {
+            "Click": "Tab_Click"
+          }
+        }
+      ]
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/LogsPage.xaml",
+      "kind": "Page",
+      "actions": [
+        {
+          "kind": "ComboBox",
+          "name": "FileBox",
+          "label": "选择日志文件",
+          "handlers": {
+            "SelectionChanged": "File_Changed"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "打开日志目录",
+          "handlers": {
+            "Click": "OpenDir_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "RefreshButton",
+          "label": "刷新日志",
+          "handlers": {
+            "Click": "Refresh_Click"
+          }
+        },
+        {
+          "kind": "ComboBox",
+          "name": "FilterBox",
+          "label": "筛选日志级别",
+          "handlers": {
+            "SelectionChanged": "Filter_Changed"
+          }
+        },
+        {
+          "kind": "CheckBox",
+          "name": "FollowSwitch",
+          "label": "跟随最新日志",
+          "handlers": {
+            "Checked": "Follow_Toggled",
+            "Unchecked": "Follow_Toggled"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "RetryButton",
+          "label": "重新读取日志",
+          "handlers": {
+            "Click": "Retry_Click"
+          }
+        }
+      ]
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/ModsPage.xaml",
+      "kind": "Page",
+      "actions": [
+        {
+          "kind": "Grid",
+          "name": "PageRoot",
+          "label": null,
+          "handlers": {
+            "Drop": "Mods_Drop"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "RefreshButton",
+          "label": "重新扫描 Mod 列表",
+          "handlers": {
+            "Click": "Refresh_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "ImportButton",
+          "label": "导入本地 Mod",
+          "handlers": {
+            "Click": "Import_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "OpenFolderButton",
+          "label": "打开 Mod 目录",
+          "handlers": {
+            "Click": "OpenFolder_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "CheckUpdatesButton",
+          "label": "检查 Mod 更新",
+          "handlers": {
+            "Click": "CheckUpdates_Click"
+          }
+        },
+        {
+          "kind": "StackPanel",
+          "name": null,
+          "label": null,
+          "handlers": {
+            "KeyDown": "ChipGroup_KeyDown"
+          }
+        },
+        {
+          "kind": "RadioButton",
+          "name": "FilterAll",
+          "label": "筛选：全部 Mod",
+          "handlers": {
+            "Checked": "Filter_Checked"
+          }
+        },
+        {
+          "kind": "RadioButton",
+          "name": "FilterEnabled",
+          "label": "筛选：已启用 Mod",
+          "handlers": {
+            "Checked": "Filter_Checked"
+          }
+        },
+        {
+          "kind": "RadioButton",
+          "name": "FilterDisabled",
+          "label": "筛选：已停用 Mod",
+          "handlers": {
+            "Checked": "Filter_Checked"
+          }
+        },
+        {
+          "kind": "ListView",
+          "name": "ModList",
+          "label": null,
+          "handlers": {
+            "ItemClick": "ModList_ItemClick"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "更新这个 Mod",
+          "handlers": {
+            "Click": "UpdateMod_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "{x:Bind views:ModVisuals.ToggleName(DisplayName, Enabled)}",
+          "handlers": {
+            "Click": "Toggle_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "{x:Bind MoveText}",
+          "handlers": {
+            "Click": "MoveMisplaced_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "移到回收目录",
+          "handlers": {
+            "Click": "Delete_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "SelectInstanceButton",
+          "label": "前往选择实例",
+          "handlers": {
+            "Click": "SelectInstance_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "RetryButton",
+          "label": "重新读取 Mod 列表",
+          "handlers": {
+            "Click": "Retry_Click"
+          }
+        }
+      ]
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/OnlineDetailPage.xaml",
+      "kind": "Page",
+      "actions": [
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "在浏览器打开项目页",
+          "handlers": {
+            "Click": "DetailOpen_Click"
+          }
+        },
+        {
+          "kind": "ListView",
+          "name": "FileList",
+          "label": null,
+          "handlers": {
+            "ItemClick": "File_ItemClick"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "FilesRetry",
+          "label": "重试",
+          "handlers": {
+            "Click": "FilesRetry_Click"
+          }
+        },
+        {
+          "kind": "ComboBox",
+          "name": "SaveBox",
+          "label": "选择要装进的存档",
+          "handlers": {
+            "SelectionChanged": "SaveBox_SelectionChanged"
+          }
+        },
+        {
+          "kind": "HyperlinkButton",
+          "name": "DepsLink",
+          "label": null,
+          "handlers": {
+            "Click": "DepsLink_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "DetailInstall",
+          "label": "安装选中的版本",
+          "handlers": {
+            "Click": "DetailInstall_Click"
+          }
+        }
+      ]
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/OnlinePage.xaml",
+      "kind": "Page",
+      "actions": [
+        {
+          "kind": "PageSearchBox",
+          "name": "QueryBox",
+          "label": null,
+          "handlers": {
+            "QuerySubmitted": "QueryBox_QuerySubmitted"
+          }
+        },
+        {
+          "kind": "ComboBox",
+          "name": "SourceBox",
+          "label": "在线资源来源",
+          "handlers": {
+            "SelectionChanged": "SourceBox_SelectionChanged"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "CatAll",
+          "label": "分类：全部",
+          "handlers": {
+            "Click": "Category_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "CatMod",
+          "label": "分类：Mod",
+          "handlers": {
+            "Click": "Category_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "CatResourcepack",
+          "label": "分类：资源包",
+          "handlers": {
+            "Click": "Category_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "CatShader",
+          "label": "分类：光影",
+          "handlers": {
+            "Click": "Category_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "CatDatapack",
+          "label": "分类：数据包",
+          "handlers": {
+            "Click": "Category_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "CatModpack",
+          "label": "分类：整合包",
+          "handlers": {
+            "Click": "Category_Click"
+          }
+        },
+        {
+          "kind": "ComboBox",
+          "name": "GameVersionBox",
+          "label": "游戏版本筛选",
+          "handlers": {
+            "SelectionChanged": "Filter_SelectionChanged"
+          }
+        },
+        {
+          "kind": "ComboBox",
+          "name": "LoaderBox",
+          "label": "加载器筛选",
+          "handlers": {
+            "SelectionChanged": "Filter_SelectionChanged"
+          }
+        },
+        {
+          "kind": "ComboBox",
+          "name": "SortBox",
+          "label": "排序方式",
+          "handlers": {
+            "SelectionChanged": "Sort_SelectionChanged"
+          }
+        },
+        {
+          "kind": "ComboBox",
+          "name": "CfSourceBox",
+          "label": "CurseForge 来源",
+          "handlers": {
+            "SelectionChanged": "CfSource_SelectionChanged"
+          }
+        },
+        {
+          "kind": "ListView",
+          "name": "ResultsList",
+          "label": null,
+          "handlers": {
+            "ItemClick": "ResultsList_ItemClick"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "{x:Bind ActionTooltip}",
+          "handlers": {
+            "Click": "RowAction_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "PrevPageButton",
+          "label": "上一页",
+          "handlers": {
+            "Click": "PrevPage_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "NextPageButton",
+          "label": "下一页",
+          "handlers": {
+            "Click": "NextPage_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "RetryButton",
+          "label": "重试搜索",
+          "handlers": {
+            "Click": "EmptyRetry_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "空态快捷选择：Mod",
+          "handlers": {
+            "Click": "CategoryShortcut_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "空态快捷选择：整合包",
+          "handlers": {
+            "Click": "CategoryShortcut_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "空态快捷选择：资源包",
+          "handlers": {
+            "Click": "CategoryShortcut_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "空态快捷选择：光影",
+          "handlers": {
+            "Click": "CategoryShortcut_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "空态快捷选择：数据包",
+          "handlers": {
+            "Click": "CategoryShortcut_Click"
+          }
+        }
+      ]
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/OnlineSetupPage.xaml",
+      "kind": "Page",
+      "actions": [
+        {
+          "kind": "Button",
+          "name": "PrimaryButton",
+          "label": null,
+          "handlers": {
+            "Click": "Primary_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "SecondaryButton",
+          "label": null,
+          "handlers": {
+            "Click": "Secondary_Click"
+          }
+        }
+      ]
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/RoomPage.xaml",
+      "kind": "Page",
+      "actions": [
+        {
+          "kind": "Button",
+          "name": "UpdateButton",
+          "label": "更新",
+          "handlers": {
+            "Click": "UpdateComponent_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "CreateButton",
+          "label": "创建房间",
+          "handlers": {
+            "Click": "Create_Click"
+          }
+        },
+        {
+          "kind": "TextBox",
+          "name": "JoinCodeBox",
+          "label": null,
+          "handlers": {
+            "KeyDown": "JoinCode_KeyDown"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "JoinButton",
+          "label": "加入",
+          "handlers": {
+            "Click": "Join_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "CopyCodeButton",
+          "label": "复制房间码",
+          "handlers": {
+            "Click": "CopyCode_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "RefreshGamesButton",
+          "label": "刷新",
+          "handlers": {
+            "Click": "RefreshGames_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "OpenButton",
+          "label": "开放",
+          "handlers": {
+            "Click": "Open_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "CopyAddrButton",
+          "label": "复制地址",
+          "handlers": {
+            "Click": "CopyAddr_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "CloseButton",
+          "label": null,
+          "handlers": {
+            "Click": "Close_Click"
+          }
+        }
+      ]
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/SettingsPage.xaml",
+      "kind": "Page",
+      "actions": [
+        {
+          "kind": "Button",
+          "name": "NavLaunch",
+          "label": "常规设置",
+          "handlers": {
+            "Click": "Nav_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "NavAppearance",
+          "label": "外观设置",
+          "handlers": {
+            "Click": "Nav_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "NavJava",
+          "label": "游戏与进程设置",
+          "handlers": {
+            "Click": "Nav_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "NavNetwork",
+          "label": "下载与网络设置",
+          "handlers": {
+            "Click": "Nav_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "NavDev",
+          "label": "开发者测试",
+          "handlers": {
+            "Click": "Nav_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "NavAbout",
+          "label": "关于与更新",
+          "handlers": {
+            "Click": "Nav_Click"
+          }
+        },
+        {
+          "kind": "ComboBox",
+          "name": "HomeStartScreenBox",
+          "label": "启动时显示哪一屏",
+          "handlers": {
+            "SelectionChanged": "HomeStartScreen_Changed"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "管理游戏目录",
+          "handlers": {
+            "Click": "ManageGameDirs_Click"
+          }
+        },
+        {
+          "kind": "ToggleSwitch",
+          "name": "NotifyTaskDoneSwitch",
+          "label": null,
+          "handlers": {
+            "Toggled": "NotifyTaskDoneSwitch_Toggled"
+          }
+        },
+        {
+          "kind": "ToggleSwitch",
+          "name": "ShowTaskIslandSwitch",
+          "label": null,
+          "handlers": {
+            "Toggled": "ShowTaskIslandSwitch_Toggled"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "恢复这个版本",
+          "handlers": {
+            "Click": "Unhide_Click"
+          }
+        },
+        {
+          "kind": "ComboBox",
+          "name": "ThemeBox",
+          "label": "主题模式",
+          "handlers": {
+            "SelectionChanged": "Theme_Changed"
+          }
+        },
+        {
+          "kind": "ComboBox",
+          "name": "ThemeColorBox",
+          "label": null,
+          "handlers": {
+            "SelectionChanged": "ThemeColor_Changed"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "ThemeColorSwatch",
+          "label": "选择主题色",
+          "handlers": {
+            "Click": "ThemeColorSwatch_Click"
+          }
+        },
+        {
+          "kind": "ComboBox",
+          "name": "BackgroundBox",
+          "label": null,
+          "handlers": {
+            "SelectionChanged": "Background_Changed"
+          }
+        },
+        {
+          "kind": "ComboBox",
+          "name": "AcrylicKindBox",
+          "label": "亚克力样式",
+          "handlers": {
+            "SelectionChanged": "Background_Changed"
+          }
+        },
+        {
+          "kind": "ComboBox",
+          "name": "BackgroundThemeBox",
+          "label": "背景主题",
+          "handlers": {
+            "SelectionChanged": "Background_Changed"
+          }
+        },
+        {
+          "kind": "Slider",
+          "name": "WallpaperBlurSlider",
+          "label": "壁纸模糊程度",
+          "handlers": {
+            "ValueChanged": "WallpaperEffects_Changed"
+          }
+        },
+        {
+          "kind": "Slider",
+          "name": "WallpaperShadeSlider",
+          "label": "壁纸遮罩强度",
+          "handlers": {
+            "ValueChanged": "WallpaperEffects_Changed"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "ChooseImageButton",
+          "label": "选择背景图片",
+          "handlers": {
+            "Click": "ChooseImage_Click"
+          }
+        },
+        {
+          "kind": "Slider",
+          "name": "FontScaleSlider",
+          "label": null,
+          "handlers": {
+            "ValueChanged": "FontScale_Changed"
+          }
+        },
+        {
+          "kind": "Slider",
+          "name": "OpacitySlider",
+          "label": null,
+          "handlers": {
+            "ValueChanged": "Opacity_Changed"
+          }
+        },
+        {
+          "kind": "RadioButton",
+          "name": "AutoSizeChip",
+          "label": "窗口尺寸自适应",
+          "handlers": {
+            "Checked": "WindowMode_Checked"
+          }
+        },
+        {
+          "kind": "RadioButton",
+          "name": "FixedSizeChip",
+          "label": "窗口尺寸固定",
+          "handlers": {
+            "Checked": "WindowMode_Checked"
+          }
+        },
+        {
+          "kind": "NumberBox",
+          "name": "WindowWidthBox",
+          "label": null,
+          "handlers": {
+            "ValueChanged": "WindowSize_Changed"
+          }
+        },
+        {
+          "kind": "NumberBox",
+          "name": "WindowHeightBox",
+          "label": null,
+          "handlers": {
+            "ValueChanged": "WindowSize_Changed"
+          }
+        },
+        {
+          "kind": "ToggleSwitch",
+          "name": "RememberWindowSwitch",
+          "label": null,
+          "handlers": {
+            "Toggled": "RememberWindow_Toggled"
+          }
+        },
+        {
+          "kind": "ToggleSwitch",
+          "name": "IgnoreDpiSwitch",
+          "label": "忽略系统缩放比例",
+          "handlers": {
+            "Toggled": "IgnoreDpi_Toggled"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "恢复默认外观",
+          "handlers": {
+            "Click": "ResetAppearance_Click"
+          }
+        },
+        {
+          "kind": "ComboBox",
+          "name": "DownloadSourceBox",
+          "label": null,
+          "handlers": {
+            "SelectionChanged": "DownloadSource_Changed"
+          }
+        },
+        {
+          "kind": "ComboBox",
+          "name": "ResourceMirrorBox",
+          "label": null,
+          "handlers": {
+            "SelectionChanged": "ResourceMirror_Changed"
+          }
+        },
+        {
+          "kind": "ComboBox",
+          "name": "CfMirrorBox",
+          "label": null,
+          "handlers": {
+            "SelectionChanged": "ResourceMirror_Changed"
+          }
+        },
+        {
+          "kind": "NumberBox",
+          "name": "DownloadThreadsBox",
+          "label": null,
+          "handlers": {
+            "ValueChanged": "NetworkThreads_Changed"
+          }
+        },
+        {
+          "kind": "NumberBox",
+          "name": "DownloadParallelBox",
+          "label": null,
+          "handlers": {
+            "ValueChanged": "DownloadParallel_Changed"
+          }
+        },
+        {
+          "kind": "ToggleSwitch",
+          "name": "GithubAccelSwitch",
+          "label": null,
+          "handlers": {
+            "Toggled": "GithubAccel_Toggled"
+          }
+        },
+        {
+          "kind": "TextBox",
+          "name": "GithubAccelHostBox",
+          "label": null,
+          "handlers": {
+            "TextChanged": "GithubAccelHost_Changed"
+          }
+        },
+        {
+          "kind": "ComboBox",
+          "name": "ProxyModeBox",
+          "label": null,
+          "handlers": {
+            "SelectionChanged": "Proxy_Changed"
+          }
+        },
+        {
+          "kind": "TextBox",
+          "name": "ProxyHostBox",
+          "label": null,
+          "handlers": {
+            "TextChanged": "ProxyText_Changed"
+          }
+        },
+        {
+          "kind": "NumberBox",
+          "name": "ProxyPortBox",
+          "label": null,
+          "handlers": {
+            "ValueChanged": "ProxyPort_Changed"
+          }
+        },
+        {
+          "kind": "TextBox",
+          "name": "ProxyUserBox",
+          "label": null,
+          "handlers": {
+            "TextChanged": "ProxyUser_Changed"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "ManageJavaButton",
+          "label": "Java 管理…",
+          "handlers": {
+            "Click": "ManageJava_Click"
+          }
+        },
+        {
+          "kind": "ToggleSwitch",
+          "name": "MemAutoSwitch",
+          "label": "自动估算内存",
+          "handlers": {
+            "Toggled": "LaunchField_Toggled"
+          }
+        },
+        {
+          "kind": "NumberBox",
+          "name": "MemoryBox",
+          "label": null,
+          "handlers": {
+            "ValueChanged": "LaunchMemory_Changed"
+          }
+        },
+        {
+          "kind": "TextBox",
+          "name": "JvmBox",
+          "label": null,
+          "handlers": {
+            "TextChanged": "LaunchJvm_Changed"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "恢复默认启动参数",
+          "handlers": {
+            "Click": "ResetLaunch_Click"
+          }
+        },
+        {
+          "kind": "ComboBox",
+          "name": "AfterLaunchBox",
+          "label": null,
+          "handlers": {
+            "SelectionChanged": "AfterLaunch_Changed"
+          }
+        },
+        {
+          "kind": "ToggleSwitch",
+          "name": "DevFeaturesSwitch",
+          "label": "启用开发者测试",
+          "handlers": {
+            "Toggled": "DevFeaturesSwitch_Toggled"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "PlayNotificationPreviewButton",
+          "label": "播放演示",
+          "handlers": {
+            "Click": "PlayNotificationPreview_Click"
+          }
+        },
+        {
+          "kind": "ToggleSwitch",
+          "name": "OnlineEnabledSwitch",
+          "label": "启用联机",
+          "handlers": {
+            "Toggled": "OnlineEnabledSwitch_Toggled"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "ComponentActionButton",
+          "label": "下载",
+          "handlers": {
+            "Click": "ComponentAction_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "ComponentCheckButton",
+          "label": "检查更新",
+          "handlers": {
+            "Click": "ComponentCheck_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "AboutComponentButton",
+          "label": "打开联机组件源码仓库",
+          "handlers": {
+            "Click": "OpenRepo_Click"
+          }
+        },
+        {
+          "kind": "TextBlock",
+          "name": "AboutVersionText",
+          "label": null,
+          "handlers": {
+            "Tapped": "AboutVersion_Tapped"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "AboutGithubButton",
+          "label": "打开 GitHub 仓库",
+          "handlers": {
+            "Click": "OpenRepo_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "开始新手引导",
+          "handlers": {
+            "Click": "OpenOnboarding_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "导出日志",
+          "handlers": {
+            "Click": "ExportDiagnostics_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "打开日志目录",
+          "handlers": {
+            "Click": "OpenLogsFolder_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "清理缓存",
+          "handlers": {
+            "Click": "ClearCache_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "重置设置",
+          "handlers": {
+            "Click": "ResetSettings_Click"
+          }
+        },
+        {
+          "kind": "ToggleSwitch",
+          "name": "CheckUpdatesSwitch",
+          "label": "自动检查更新",
+          "handlers": {
+            "Toggled": "CheckUpdatesSwitch_Toggled"
+          }
+        },
+        {
+          "kind": "ToggleSwitch",
+          "name": "AutoDownloadUpdateSwitch",
+          "label": "自动下载更新",
+          "handlers": {
+            "Toggled": "AutomaticUpdateSwitch_Toggled"
+          }
+        },
+        {
+          "kind": "ToggleSwitch",
+          "name": "AutoInstallUpdateSwitch",
+          "label": "自动安装更新",
+          "handlers": {
+            "Toggled": "AutomaticUpdateSwitch_Toggled"
+          }
+        },
+        {
+          "kind": "ComboBox",
+          "name": "UpdateChannelBox",
+          "label": "更新渠道",
+          "handlers": {
+            "SelectionChanged": "UpdateChannelBox_SelectionChanged"
+          }
+        },
+        {
+          "kind": "TextBlock",
+          "name": "UpdateCurrentText",
+          "label": "",
+          "handlers": {
+            "Tapped": "AboutVersion_Tapped"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "UpdateCheckButton",
+          "label": "检查更新",
+          "handlers": {
+            "Click": "UpdateCheck_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "UpdateOpenButton",
+          "label": "查看并下载",
+          "handlers": {
+            "Click": "UpdateOpen_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "AboutRepoButton",
+          "label": "打开源码仓库",
+          "handlers": {
+            "Click": "OpenRepo_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "查看第三方开源许可",
+          "handlers": {
+            "Click": "OpenLicenses_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "AboutModuleUpdateButton",
+          "label": "管理联机模块更新",
+          "handlers": {
+            "Click": "AboutModuleUpdate_Click"
+          }
+        }
+      ]
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/TasksPage.xaml",
+      "kind": "Page",
+      "actions": [
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "移除此任务记录",
+          "handlers": {
+            "Click": "DismissTask_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "取消这个进行中的任务",
+          "handlers": {
+            "Click": "Cancel_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "重新安装这个版本",
+          "handlers": {
+            "Click": "RetryInstall_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "诊断这次游戏启动",
+          "handlers": {
+            "Click": "Doctor_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "复制诊断信息",
+          "handlers": {
+            "Click": "CopyDiagnostics_Click"
+          }
+        },
+        {
+          "kind": "ContentControl",
+          "name": null,
+          "label": "{x:Bind Title}",
+          "handlers": {
+            "KeyDown": "Notification_KeyDown"
+          }
+        },
+        {
+          "kind": "Border",
+          "name": null,
+          "label": null,
+          "handlers": {
+            "Tapped": "Notification_Tapped"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "接受这个邀请",
+          "handlers": {
+            "Click": "InviteAccept_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "忽略这个邀请",
+          "handlers": {
+            "Click": "InviteDecline_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "结束这个游戏进程",
+          "handlers": {
+            "Click": "EndGame_Click"
+          }
+        },
+        {
+          "kind": "StackPanel",
+          "name": null,
+          "label": null,
+          "handlers": {
+            "KeyDown": "ChipGroup_KeyDown"
+          }
+        },
+        {
+          "kind": "RadioButton",
+          "name": "TasksTab",
+          "label": "查看任务通道",
+          "handlers": {
+            "Checked": "Section_Checked"
+          }
+        },
+        {
+          "kind": "RadioButton",
+          "name": "NotificationsTab",
+          "label": "查看通知通道",
+          "handlers": {
+            "Checked": "Section_Checked"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "MarkAllReadButton",
+          "label": "把所有通知标为已读",
+          "handlers": {
+            "Click": "MarkAllRead_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "ClearButton",
+          "label": "清空已完成的任务",
+          "handlers": {
+            "Click": "Clear_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "ClearNotificationsButton",
+          "label": "清空全部通知",
+          "handlers": {
+            "Click": "ClearNotifications_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "重新读取任务队列",
+          "handlers": {
+            "Click": "Retry_Click"
+          }
+        }
+      ]
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/VersionsPage.xaml",
+      "kind": "Page",
+      "actions": [
+        {
+          "kind": "TextBlock",
+          "name": "CrumbRoot",
+          "label": "实例",
+          "handlers": {
+            "Tapped": "CrumbRoot_Tapped"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "BackToInstanceButton",
+          "label": "返回实例",
+          "handlers": {
+            "Click": "BackToInstance_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "RescanButton",
+          "label": "重新扫描本地实例",
+          "handlers": {
+            "Click": "Rescan_Click"
+          }
+        },
+        {
+          "kind": "ComboBox",
+          "name": "DirBox",
+          "label": "默认游戏目录",
+          "handlers": {
+            "SelectionChanged": "DirBox_SelectionChanged"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "打开默认游戏目录",
+          "handlers": {
+            "Click": "OpenGameDir_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "AddDirButton",
+          "label": "添加游戏目录",
+          "handlers": {
+            "Click": "AddDir_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "RemoveDirButton",
+          "label": "移除默认游戏目录",
+          "handlers": {
+            "Click": "RemoveDir_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "{x:Bind DefaultText}",
+          "handlers": {
+            "Click": "FolderDefault_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "打开目录",
+          "handlers": {
+            "Click": "FolderOpen_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "移除目录",
+          "handlers": {
+            "Click": "RemoveDir_Click"
+          }
+        },
+        {
+          "kind": "ListView",
+          "name": null,
+          "label": null,
+          "handlers": {
+            "ItemClick": "VersionList_ItemClick"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "重命名实例",
+          "handlers": {
+            "Click": "RenameRow_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "固定到首页",
+          "handlers": {
+            "Click": "Pin_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "上移一位",
+          "handlers": {
+            "Click": "MoveUp_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "下移一位",
+          "handlers": {
+            "Click": "MoveDown_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "EmptyOpenDirButton",
+          "label": "打开这个游戏目录",
+          "handlers": {
+            "Click": "OpenGameDir_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "EmptyChangeDirButton",
+          "label": "换一个游戏目录",
+          "handlers": {
+            "Click": "EmptyChangeDir_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "EmptyDownloadButton",
+          "label": "前往下载版本页",
+          "handlers": {
+            "Click": "EmptyDownload_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "重新扫描本地实例",
+          "handlers": {
+            "Click": "Retry_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "DetailLaunch",
+          "label": "启动该版本",
+          "handlers": {
+            "Click": "Launch_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "DetailSwitch",
+          "label": "设为当前实例",
+          "handlers": {
+            "Click": "SwitchInstance_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "打开实例文件夹",
+          "handlers": {
+            "Click": "OpenFolder_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "查看实例日志",
+          "handlers": {
+            "Click": "OpenLogs_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "校验实例文件",
+          "handlers": {
+            "Click": "VerifyFiles_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "打开实例目录",
+          "handlers": {
+            "Click": "OpenFolder_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "复制实例路径",
+          "handlers": {
+            "Click": "CopyPath_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "重命名实例",
+          "handlers": {
+            "Click": "RenameVersion_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "修改版本",
+          "handlers": {
+            "Click": "ChangeVersion_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": null,
+          "label": "归档实例",
+          "handlers": {
+            "Click": "ArchiveVersion_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "HideVersionButton",
+          "label": "隐藏实例",
+          "handlers": {
+            "Click": "HideVersion_Click"
+          }
+        },
+        {
+          "kind": "ComboBox",
+          "name": "InstanceCoverMode",
+          "label": null,
+          "handlers": {
+            "SelectionChanged": "InstanceCoverMode_Changed"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "InstanceCoverPickButton",
+          "label": "更换封面",
+          "handlers": {
+            "Click": "InstanceCoverPick_Click"
+          }
+        },
+        {
+          "kind": "Button",
+          "name": "InstanceCoverResetButton",
+          "label": "恢复默认封面",
+          "handlers": {
+            "Click": "InstanceCoverReset_Click"
+          }
+        },
+        {
+          "kind": "ToggleSwitch",
+          "name": "InstanceConsoleSwitch",
+          "label": "启动时显示控制台窗口",
+          "handlers": {
+            "Toggled": "InstanceConsole_Toggled"
+          }
+        },
+        {
+          "kind": "ComboBox",
+          "name": "InstanceIsolationBox",
+          "label": null,
+          "handlers": {
+            "SelectionChanged": "InstanceIsolation_Changed"
+          }
+        },
+        {
+          "kind": "ToggleSwitch",
+          "name": "InstanceUseGlobalSwitch",
+          "label": "跟随全局启动设置",
+          "handlers": {
+            "Toggled": "InstanceUseGlobal_Toggled"
+          }
+        },
+        {
+          "kind": "ToggleSwitch",
+          "name": "InstanceMemAutoSwitch",
+          "label": null,
+          "handlers": {
+            "Toggled": "InstanceMemAuto_Toggled"
+          }
+        },
+        {
+          "kind": "Border",
+          "name": "MemHandle",
+          "label": null,
+          "handlers": {
+            "PointerPressed": "MemHandle_PointerPressed",
+            "PointerReleased": "MemHandle_PointerReleased"
+          }
+        },
+        {
+          "kind": "NumberBox",
+          "name": "InstanceMemoryBox",
+          "label": null,
+          "handlers": {
+            "ValueChanged": "InstanceMemoryBox_ValueChanged"
+          }
+        },
+        {
+          "kind": "ComboBox",
+          "name": "InstanceJavaBox",
+          "label": "Java 运行时",
+          "handlers": {
+            "SelectionChanged": "InstanceJavaBox_SelectionChanged"
+          }
+        },
+        {
+          "kind": "ToggleSwitch",
+          "name": "InstanceJvmAutoSwitch",
+          "label": "自动添加JVM参数",
+          "handlers": {
+            "Toggled": "InstanceJvmAutoSwitch_Toggled"
+          }
+        },
+        {
+          "kind": "TextBox",
+          "name": "InstanceJvmBox",
+          "label": null,
+          "handlers": {
+            "TextChanged": "InstanceJvmBox_TextChanged"
+          }
+        }
+      ]
+    }
+  ],
+  "code_dialog_picker_flyout_sites": [
+    {
+      "file": "MeowLauncher.WinUI/Controls/InstanceSwitcher.xaml.cs",
+      "line": 116
+    },
+    {
+      "file": "MeowLauncher.WinUI/MainWindow.xaml.cs",
+      "line": 1649
+    },
+    {
+      "file": "MeowLauncher.WinUI/MainWindow.xaml.cs",
+      "line": 2274
+    },
+    {
+      "file": "MeowLauncher.WinUI/MainWindow.xaml.cs",
+      "line": 2293
+    },
+    {
+      "file": "MeowLauncher.WinUI/Services/JavaGuide.cs",
+      "line": 63
+    },
+    {
+      "file": "MeowLauncher.WinUI/Services/JavaGuide.cs",
+      "line": 135
+    },
+    {
+      "file": "MeowLauncher.WinUI/Services/JavaGuide.cs",
+      "line": 173
+    },
+    {
+      "file": "MeowLauncher.WinUI/Services/JavaGuide.cs",
+      "line": 202
+    },
+    {
+      "file": "MeowLauncher.WinUI/Services/JavaGuide.cs",
+      "line": 217
+    },
+    {
+      "file": "MeowLauncher.WinUI/Services/JavaGuide.cs",
+      "line": 233
+    },
+    {
+      "file": "MeowLauncher.WinUI/Services/JavaGuide.cs",
+      "line": 248
+    },
+    {
+      "file": "MeowLauncher.WinUI/Services/VersionHealth.cs",
+      "line": 28
+    },
+    {
+      "file": "MeowLauncher.WinUI/Services/VersionHealth.cs",
+      "line": 34
+    },
+    {
+      "file": "MeowLauncher.WinUI/Services/VersionHealth.cs",
+      "line": 47
+    },
+    {
+      "file": "MeowLauncher.WinUI/Services/VersionHealth.cs",
+      "line": 66
+    },
+    {
+      "file": "MeowLauncher.WinUI/Services/VersionHealth.cs",
+      "line": 122
+    },
+    {
+      "file": "MeowLauncher.WinUI/Services/VersionHealth.cs",
+      "line": 164
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/AccountPage.xaml.cs",
+      "line": 825
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/AccountPage.xaml.cs",
+      "line": 843
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/AccountPage.xaml.cs",
+      "line": 912
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/AccountPage.xaml.cs",
+      "line": 1009
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/AccountPage.xaml.cs",
+      "line": 1142
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/AccountPage.xaml.cs",
+      "line": 1924
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/AccountPage.xaml.cs",
+      "line": 1980
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/AccountPage.xaml.cs",
+      "line": 2042
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/DownloadPage.xaml.cs",
+      "line": 388
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/GetPage.xaml.cs",
+      "line": 99
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/GetPage.xaml.cs",
+      "line": 136
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/HomePage.xaml.cs",
+      "line": 1944
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/HomePage.xaml.cs",
+      "line": 2044
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/HomePage.xaml.cs",
+      "line": 3138
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/HomePage.xaml.cs",
+      "line": 3163
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/ModsPage.xaml.cs",
+      "line": 433
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/OnlineDetailPage.xaml.cs",
+      "line": 520
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/OnlineDetailPage.xaml.cs",
+      "line": 608
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/SettingsPage.xaml.cs",
+      "line": 734
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/SettingsPage.xaml.cs",
+      "line": 912
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/SettingsPage.xaml.cs",
+      "line": 1091
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/SettingsPage.xaml.cs",
+      "line": 1461
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/SettingsPage.xaml.cs",
+      "line": 1697
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/TasksPage.xaml.cs",
+      "line": 324
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/TasksPage.xaml.cs",
+      "line": 392
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/VersionsPage.xaml.cs",
+      "line": 591
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/VersionsPage.xaml.cs",
+      "line": 855
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/VersionsPage.xaml.cs",
+      "line": 1024
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/VersionsPage.xaml.cs",
+      "line": 1131
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/VersionsPage.xaml.cs",
+      "line": 1849
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/VersionsPage.xaml.cs",
+      "line": 1881
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/VersionsPage.xaml.cs",
+      "line": 1923
+    },
+    {
+      "file": "MeowLauncher.WinUI/Views/VersionsPage.xaml.cs",
+      "line": 1965
+    }
+  ]
+}

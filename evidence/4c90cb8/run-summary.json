@@ -1,0 +1,411 @@
+{
+  "run_url": "https://github.com/ETC233233/MeowLauncher/actions/runs/51958690252",
+  "head": "4c90cb8082e33974db06602e70dcf2f578d8c5b2",
+  "jobs": [
+    {
+      "name": "portable-rehearsal",
+      "conclusion": "success",
+      "status": "completed",
+      "id": 160646750974,
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-dotnet@v5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-python@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Publish an unpromoted candidate locally (no installer, no release)",
+          "conclusion": "success"
+        },
+        {
+          "name": "Verify candidate portable ZIP, ownership, contents and offer without uploading",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-python@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-dotnet@v5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "name": "windows-ui (windows-2025, public-catalog, review)",
+      "conclusion": "success",
+      "status": "completed",
+      "id": 160646751202,
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-dotnet@v5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-python@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Publish real Review launcher and Windows App SDK runtime to disposable directory",
+          "conclusion": "success"
+        },
+        {
+          "name": "Publish real unpromoted public Beta launcher and Windows App SDK runtime (local only)",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Install desktop test dependencies",
+          "conclusion": "success"
+        },
+        {
+          "name": "Build HWND-only compositor capture helper (PrintWindow fallback if SDK unavailable)",
+          "conclusion": "success"
+        },
+        {
+          "name": "Exercise fresh first-run and native pages using normal UI controls",
+          "conclusion": "success"
+        },
+        {
+          "name": "Index source surfaces separately from observed evidence",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/upload-artifact@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-python@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-dotnet@v5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "name": "windows",
+      "conclusion": "failure",
+      "status": "completed",
+      "id": 160646751231,
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-dotnet@v5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-python@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Build WinUI and bundled components",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check backend",
+          "conclusion": "failure"
+        },
+        {
+          "name": "Check Meow Doctor",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check Horizon",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check game launch",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check install progress",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check game process tracking",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check downloader on loopback",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check island selection",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check proxy and login polling",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check instance asset target isolation",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check log tail handling",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check version install retry",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check visibility Motion lifecycle",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check Home widget layout",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check actual monitor-aware window sizing",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check native 2D skin pixel composition",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check actual skin bridge message contract",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check Meow Doctor Review-only release gate",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check portable updates",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-python@v6",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Post Run actions/setup-dotnet@v5",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Post Run actions/checkout@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "name": "windows-ui (windows-2022, offline, review)",
+      "conclusion": "success",
+      "status": "completed",
+      "id": 160646751290,
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-dotnet@v5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-python@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Publish real Review launcher and Windows App SDK runtime to disposable directory",
+          "conclusion": "success"
+        },
+        {
+          "name": "Publish real unpromoted public Beta launcher and Windows App SDK runtime (local only)",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Install desktop test dependencies",
+          "conclusion": "success"
+        },
+        {
+          "name": "Build HWND-only compositor capture helper (PrintWindow fallback if SDK unavailable)",
+          "conclusion": "success"
+        },
+        {
+          "name": "Exercise fresh first-run and native pages using normal UI controls",
+          "conclusion": "success"
+        },
+        {
+          "name": "Index source surfaces separately from observed evidence",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/upload-artifact@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-python@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-dotnet@v5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "name": "windows-ui (windows-2025, public-catalog, beta)",
+      "conclusion": "success",
+      "status": "completed",
+      "id": 160646751326,
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-dotnet@v5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-python@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Publish real Review launcher and Windows App SDK runtime to disposable directory",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Publish real unpromoted public Beta launcher and Windows App SDK runtime (local only)",
+          "conclusion": "success"
+        },
+        {
+          "name": "Install desktop test dependencies",
+          "conclusion": "success"
+        },
+        {
+          "name": "Build HWND-only compositor capture helper (PrintWindow fallback if SDK unavailable)",
+          "conclusion": "success"
+        },
+        {
+          "name": "Exercise fresh first-run and native pages using normal UI controls",
+          "conclusion": "success"
+        },
+        {
+          "name": "Index source surfaces separately from observed evidence",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/upload-artifact@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-python@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-dotnet@v5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "name": "startup-probe",
+      "conclusion": "skipped",
+      "status": "completed",
+      "id": 160646753768,
+      "steps": []
+    }
+  ],
+  "artifacts": [
+    {
+      "name": "winui-evidence-4c90cb8082e33974db06602e70dcf2f578d8c5b2-windows-2025-publish-review-public-catalog-1",
+      "id": 17917030084,
+      "digest": "sha256:000e42369ab9bdd22c174dd84147d0af6ccc361fdfc59f27a8a0dcf0e7c240cd"
+    },
+    {
+      "name": "winui-evidence-4c90cb8082e33974db06602e70dcf2f578d8c5b2-windows-2022-publish-review-offline-1",
+      "id": 17916820717,
+      "digest": "sha256:1c6b242fa0b46c56976089a43ed5f2e3a660f373ff4b10afd961c018f3d7aa9a"
+    },
+    {
+      "name": "winui-evidence-4c90cb8082e33974db06602e70dcf2f578d8c5b2-windows-2025-publish-beta-public-catalog-1",
+      "id": 17915314702,
+      "digest": "sha256:e5f2ccfa48eafb6f71b9df793c4b4082323384b719e51badc0be8243748fd9c8"
+    }
+  ],
+  "observed": {
+    "new_route_images_visually_checked": 12,
+    "route_sha256_and_image_dimensions_verified": 187,
+    "ui_routes_captured": 187,
+    "ui_prerequisite_absent": 14,
+    "ui_failed": 0,
+    "backend_failures": 2
+  },
+  "release_status": "blocked (Windows backend); no PR changes made by this verification"
+}
