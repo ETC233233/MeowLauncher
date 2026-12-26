@@ -212,6 +212,33 @@ class InstallTest(unittest.TestCase):
                 raise RuntimeError("prepare failed")
         self.assertEqual(path.read_bytes(), old)
 
+    def freeze_index_stats(self, path):
+        # Same-size rewrites can share all the file identity/time fields on Windows.
+        initial = path.stat()
+        real_stat = Path.stat
+
+        def stat(file, *args, **kwargs):
+            return initial if file == path else real_stat(file, *args, **kwargs)
+
+        self.enterContext(patch.object(Path, "stat", stat))
+
+    def test_horizon_rollback_with_identical_file_stats(self):
+        path, old, pinned = self.prepare_indexes()
+        self.freeze_index_stats(path)
+        with net.preserve_asset_index(self.mc, self.meta):
+            path.write_bytes(pinned)
+        self.assertEqual(path.read_bytes(), old)
+
+    def test_horizon_does_not_restore_over_same_stat_concurrent_update(self):
+        path, _, pinned = self.prepare_indexes()
+        newer = b'{"objects":{},"v":3}'
+        self.freeze_index_stats(path)
+        with net.preserve_asset_index(self.mc, self.meta):
+            path.write_bytes(pinned)
+            self.assertTrue(net.valid_file(path, self.meta["assetIndex"]["sha1"]))
+            path.write_bytes(newer)
+        self.assertEqual(path.read_bytes(), newer)
+
     def test_horizon_preserves_another_writers_index(self):
         path, _, pinned = self.prepare_indexes()
         newer = b'{"objects":{},"v":3}'

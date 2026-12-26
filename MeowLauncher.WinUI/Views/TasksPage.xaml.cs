@@ -367,6 +367,19 @@ public sealed partial class TasksPage : Page
         }
     }
 
+    private async void Doctor_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string id }) return;
+        var entry = TaskCenter.Entries.FirstOrDefault(item => item.Id == id);
+        if (entry?.LaunchTarget is not { } target || entry.Failure is not { } failure) return;
+        var dialog = new DoctorDialog(target.Version, target.Root, (target.Started, failure.At))
+        {
+            XamlRoot = XamlRoot,
+            RequestedTheme = ActualTheme,
+        };
+        await dialog.ShowAsync();
+    }
+
     private void CopyDiagnostics_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: string id }) return;

@@ -1814,7 +1814,7 @@ public sealed partial class BackendClient
     /// 直接崩掉（两份崩溃转储的界面线程都停在这里）。onStage 现在会在后台线程回调，调用方用 Progress&lt;T&gt; 回到界面线程。
     /// </summary>
     private Task<RunResult> RunAsync(string arguments, TimeSpan timeout, Action<string>? onStage = null, string gameDir = "",
-        string? taskId = null)
+        string? taskId = null, CancellationToken cancellationToken = default)
     {
         // Legacy instance operations also inherit the selected instance root. Global configuration,
         // directory scans and new installations retain their explicit/default directory semantics.
@@ -1840,7 +1840,7 @@ public sealed partial class BackendClient
             or "--datapack-install" or "--launch" or "--verify-version" or "--repair-version")
             gameDir = App.MainWindow?.Snapshot?.Current?.Root ?? "";
         var resolvedRoot = gameDir;
-        var taskCancellation = TaskCenter.CancellationFor(taskId);
+        var taskCancellation = taskId is null ? cancellationToken : TaskCenter.CancellationFor(taskId);
         return Task.Run(() => RunCoreAsync(arguments, timeout, onStage, resolvedRoot, taskId, taskCancellation));
     }
 

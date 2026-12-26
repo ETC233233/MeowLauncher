@@ -1,0 +1,55 @@
+name: Launcher checks
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build WinUI and bundled components
+        run: dotnet build MeowLauncher.WinUI/MeowLauncher.WinUI.csproj -c Debug -p:Platform=x64
+      - if: ${{ !cancelled() }}
+        name: Check backend
+        run: python -m unittest discover -s tools -p "test_*.py"
+      - if: ${{ !cancelled() }}
+        name: Check Meow Doctor
+        run: python tools/doctor_selftest.py
+      - if: ${{ !cancelled() }}
+        name: Check Horizon
+        run: python tools/horizon_selftest.py
+      - if: ${{ !cancelled() }}
+        name: Check game launch
+        run: python tools/launch_cache_selftest.py
+      - if: ${{ !cancelled() }}
+        name: Check install progress
+        run: python tools/install_progress_selftest.py
+      - if: ${{ !cancelled() }}
+        name: Check game process tracking
+        run: python tools/running_selftest.py
+      - if: ${{ !cancelled() }}
+        name: Check downloader on loopback
+        run: python tools/dl_selftest.py
+      - if: ${{ !cancelled() }}
+        name: Check island selection
+        run: dotnet run --project tools/island-selection-test
+      - if: ${{ !cancelled() }}
+        name: Check portable updates
+        run: dotnet run --project tools/update-test
