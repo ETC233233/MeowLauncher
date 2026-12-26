@@ -51,6 +51,68 @@ public static class VersionHealth
             return false;
         }
 
+        return await RepairWithDialogAsync(versionId, root, gameRoot, taskId);
+    }
+
+    /// <summary>实例页手动校验。先展示结果，用户确认后才下载和替换缺失或损坏的文件。</summary>
+    public static async Task InspectAsync(string versionId, XamlRoot root, string gameRoot)
+    {
+        using var cancel = new CancellationTokenSource();
+        var bar = new ProgressBar { IsIndeterminate = true };
+        var label = new TextBlock { Text = "正在校验本地游戏文件…", TextWrapping = TextWrapping.Wrap };
+        var body = new StackPanel { Spacing = 12, MinWidth = 300 };
+        body.Children.Add(bar);
+        body.Children.Add(label);
+        var dialog = new ContentDialog
+        {
+            XamlRoot = root,
+            Title = $"校验「{versionId}」",
+            Content = body,
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        dialog.Opened += async (_, _) =>
+        {
+            try
+            {
+                var check = await App.Backend.VerifyVersionAsync(versionId, gameRoot, cancellationToken: cancel.Token);
+                if (cancel.IsCancellationRequested) return;
+                label.Text = check.Message;
+                if (check.Ok && (!check.Clean || check.Missing > 0))
+                {
+                    var samples = check.Samples?.Take(5).Select(item => item.Name).ToArray();
+                    if (samples is { Length: > 0 }) label.Text += "\n\n" + string.Join("\n", samples);
+                    label.Text += "\n\n修复可能联网下载并替换游戏文件。不会删除存档或 Mod。";
+                    dialog.PrimaryButtonText = "下载并修复";
+                }
+            }
+            catch (Exception ex)
+            {
+                if (!cancel.IsCancellationRequested) label.Text = Diagnostics.FriendlyMessage(ex);
+            }
+            finally
+            {
+                if (!cancel.IsCancellationRequested)
+                {
+                    bar.Visibility = Visibility.Collapsed;
+                    dialog.CloseButtonText = "关闭";
+                }
+            }
+        };
+        var result = await dialog.ShowAsync();
+        cancel.Cancel();
+        if (result != ContentDialogResult.Primary) return;
+        if (GameSessions.IsRunning(versionId, gameRoot))
+        {
+            TaskCenter.PostFeedback(InfoBarSeverity.Warning, "实例正在运行", "请结束游戏后再修复。");
+            return;
+        }
+        if (await RepairWithDialogAsync(versionId, root, gameRoot, null))
+            TaskCenter.PostFeedback(InfoBarSeverity.Success, "修复完成", $"「{versionId}」已通过文件校验。");
+    }
+
+    private static async Task<bool> RepairWithDialogAsync(string versionId, XamlRoot root, string gameRoot, string? taskId)
+    {
         var bar = new ProgressBar { Minimum = 0, Maximum = 100, Value = 0, Height = 4 };
         var label = new TextBlock { Text = "正在检查缺哪些文件…", TextWrapping = TextWrapping.Wrap };
         var body = new StackPanel { Spacing = 14, MinWidth = 360 };

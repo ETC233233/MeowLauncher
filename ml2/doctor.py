@@ -115,7 +115,7 @@ def diagnose(mc: Path, vid: str, window: tuple[int, int] | None = None) -> dict:
         add("profile", "无法解析实例或父版本配置", "请检查版本 JSON 是否完整，确认依赖的基础版本已经安装。")
 
     horizon = loader == "Horizon"
-    run = directory if horizon else isolation.run_dir_for(mc, vid)
+    run = isolation.run_dir_for(mc, vid)
     source = ""
     try:
         source, log = _latest_log(mc, vid, run, horizon, window)

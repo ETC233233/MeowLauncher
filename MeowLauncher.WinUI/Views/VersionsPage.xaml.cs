@@ -944,6 +944,14 @@ public sealed partial class VersionsPage : Page, IPageSearchFilter
                 : root;
     }
 
+    private void ApplyIsolationStatus(InstanceLaunchSettings settings)
+    {
+        InstanceIsolationHint.Text = settings.IsolationFixed ? "Horizon 固定使用实例目录"
+            : settings.Isolated ? "当前：已隔离" : "当前：未隔离";
+        _detailIsolated = settings.Isolated;
+        UpdateDetailPath();
+    }
+
     private void SelectIsolation(string? tag)
     {
         var want = string.IsNullOrWhiteSpace(tag) ? "follow" : tag;
@@ -1032,11 +1040,7 @@ public sealed partial class VersionsPage : Page, IPageSearchFilter
             InstanceGlobalJvm.Text = string.IsNullOrWhiteSpace(settings.GlobalJvm) ? "默认参数" : settings.GlobalJvm;
             SelectIsolation(settings.Isolation);
             _lastIsolationTag = SelectedIsolation();
-            InstanceIsolationHint.Text = settings.Isolated
-                ? "当前：已隔离"
-                : "当前：未隔离";
-            _detailIsolated = settings.Isolated;
-            UpdateDetailPath();
+            ApplyIsolationStatus(settings);
             InstanceSettingsStatus.Text = settings.Ok
                 ? (settings.UseGlobal ? "当前使用全局设置" : "当前使用独立设置")
                 : settings.Message;
@@ -1065,7 +1069,8 @@ public sealed partial class VersionsPage : Page, IPageSearchFilter
                 _suppressInstanceSettings = false;
                 _settingsDirty = false;
                 _instanceSettingsReady = settings.Ok;
-                InstanceUseGlobalSwitch.IsEnabled = InstanceIsolationBox.IsEnabled = settings.Ok;
+                InstanceUseGlobalSwitch.IsEnabled = settings.Ok;
+                InstanceIsolationBox.IsEnabled = settings.Ok && !settings.IsolationFixed;
                 SetInstanceSettingsEnabled();
                 if (settings.Ok && !settings.UseGlobal) _ = RefreshInstanceJavaChoicesAsync();
             }
@@ -1652,9 +1657,7 @@ public sealed partial class VersionsPage : Page, IPageSearchFilter
                         _globalMemoryMb = fresh.GlobalMem;
                         _globalMemAuto = fresh.GlobalMemAuto;
                         UpdateMemoryBar();
-                        InstanceIsolationHint.Text = fresh.Isolated
-                            ? "当前：已隔离"
-                            : "当前：未隔离";
+                        ApplyIsolationStatus(fresh);
                     }
                 }
                 catch { }
@@ -1980,6 +1983,29 @@ public sealed partial class VersionsPage : Page, IPageSearchFilter
             if (ok) return candidate;
         }
         return null;
+    }
+
+    private async void VerifyFiles_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selected is not { } target || _launching) return;
+        if (string.IsNullOrWhiteSpace(target.Root))
+        {
+            ShowToast(InfoBarSeverity.Warning, "校验未开始", "找不到游戏目录，请刷新实例列表。");
+            return;
+        }
+        if (GameSessions.IsRunning(target.Id, target.Root))
+        {
+            ShowToast(InfoBarSeverity.Warning, "实例正在运行", "请结束游戏后再校验。");
+            return;
+        }
+        try
+        {
+            await VersionHealth.InspectAsync(target.Id, XamlRoot, target.Root);
+        }
+        catch (Exception ex)
+        {
+            ShowToast(InfoBarSeverity.Error, "操作未完成", Diagnostics.FriendlyMessage(ex));
+        }
     }
 
     private void OpenLogs_Click(object sender, RoutedEventArgs e)
