@@ -247,6 +247,26 @@ ok = all((mc / "libraries" / "lib" / f"{i}.jar").read_bytes() == SMALL[i] for i 
 T("install_vanilla downloads 25 libraries in parallel, all intact", ok)
 T("library progress ends at total", any(p == ("libraries", 25, 25) for p in prog), str(prog[-3:]))
 
+# 下载子进程的清理逻辑也应只操作 .part，不得删除之前的目标文件。
+target = tmp / "worker" / "旧文件.jar"
+target.parent.mkdir()
+target.write_bytes(b"previous version")
+events = []
+completed = []
+errors = []
+job = dict(url=f"{base}/small/3", dest=target, size=len(SMALL[3]), sha1="0" * 40)
+with patch.dict(os.environ, PYTHONIOENCODING="ascii"):
+    failed_jobs = net.download_jobs_multi([job], events.append, completed.append,
+                                          procs=1, on_fail=lambda path, err: errors.append(path))
+T("failed worker preserves existing file and reports the correct path",
+  failed_jobs == 1 and not completed and errors == [str(target)] and target.is_file()
+  and target.read_bytes() == b"previous version" and not target.with_name(target.name + ".part").exists())
+job["sha1"] = hashlib.sha1(SMALL[3]).hexdigest().upper()
+with patch.dict(os.environ, PYTHONIOENCODING="ascii"):
+    failed_jobs = net.download_jobs_multi([job], events.append, completed.append, procs=1)
+T("worker publishes a verified replacement exactly once",
+  failed_jobs == 0 and completed == [str(target)] and target.read_bytes() == SMALL[3])
+
 srv.shutdown()
 srv.server_close()
 workspace.cleanup()

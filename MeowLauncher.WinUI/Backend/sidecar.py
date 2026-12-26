@@ -6483,4 +6483,7 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    # WinUI reads both redirected pipes as UTF-8 regardless of the system code page.
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     raise SystemExit(main(sys.argv[1:]))

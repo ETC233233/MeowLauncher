@@ -76,6 +76,11 @@ class Doctor(unittest.TestCase):
         self.assertEqual(report["total"], 0)
         self.assertEqual(before, {p: p.read_bytes() for p in self.appdata.rglob("*") if p.is_file()})
 
+    def test_sidecar_returns_utf8_under_an_ascii_pipe_default(self):
+        self.jar("中文.jar", fabric("main", depends={"lib": "*"}))
+        with patch.dict(os.environ, PYTHONIOENCODING="ascii"):
+            self.assertIn("中文.jar", self.cli(self.vid)["findings"][0]["title"])
+
     def test_invalid_target_never_falls_back_to_shared_folder(self):
         for vid in ("", ".", "..", "../other", "other\\test", "C:other", "missing"):
             self.assertFalse(doctor.diagnose(self.mc, vid)["ok"])

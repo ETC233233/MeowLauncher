@@ -1,6 +1,6 @@
 """下载工作进程：读一份文件清单，用几个线程下完，把字节数报给父进程。
 
-父进程按下面的协议读 stdout（一行一条，中文路径不进协议，避免编码问题）：
+父进程按下面的协议读 UTF-8 stdout（一行一条，包含中文路径）：
 
     +<bytes>        这一批又下好了多少字节
     =<dest>         某个文件完成了（跟的是 dest 原样字符串）
@@ -26,6 +26,8 @@ BATCH_FILES = 16
 def main() -> int:
     if len(sys.argv) < 2:
         return 2
+    # The parent always decodes UTF-8, including on non-UTF-8 Windows installations.
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     job_file = Path(sys.argv[1])
     threads = int(sys.argv[2]) if len(sys.argv) > 2 else 2
     jobs = json.loads(job_file.read_text(encoding="utf-8"))
@@ -51,6 +53,8 @@ def main() -> int:
         if sess is None:
             import requests  # noqa: WPS433
             sess = requests.Session()
+            if os.environ.get("MEOW_PROXY_MODE", "").strip().lower() == "direct":
+                sess.trust_env = False
             sess.headers.update({"User-Agent": net.UA, "Accept": "*/*"})
             local.sess = sess
         return sess
@@ -99,7 +103,7 @@ def main() -> int:
                                 on_bytes(got, size or got)
                         if size and got != size:
                             raise ValueError(f"长度不符：{got} != {size}")
-                        if digest is not None and digest.hexdigest() != sha1:
+                        if digest is not None and digest.hexdigest() != sha1.lower():
                             raise ValueError("sha1 校验失败")
                     os.replace(tmp, dest)
                     return
@@ -117,7 +121,7 @@ def main() -> int:
             sys.stdout.write(line + "\n")
             sys.stdout.flush()
 
-    def run(job: dict) -> None:
+    def run(job: dict) -> tuple[str, str]:
         url = str(job.get("url") or "")
         dest = Path(str(job.get("dest") or ""))
         acc = [0]
@@ -126,9 +130,9 @@ def main() -> int:
             # 线程内先攒着再报：每个文件都跨进程报一次字节，几千个小文件就是几千次
             # 带全局锁的 write+flush，父进程还得逐行解析——这笔开销比下载本身还贵。
             delta = done - acc[0]
-            acc[0] = done
             if delta <= 0:
                 return
+            acc[0] = done
             buf = getattr(local, "buf", None)
             if buf is None:
                 buf = [0]
@@ -149,20 +153,15 @@ def main() -> int:
                     light(url, dest, on_bytes, sha1=sha1, size=size)
                     ok = True
                 except Exception:  # noqa: BLE001
-                    # 轻下载彻底失败时才回退到通用下载器，避免双重失败链。
-                    try:
-                        dest.unlink(missing_ok=True)
-                    except Exception:  # noqa: BLE001
-                        pass
+                    # 两个下载器都仅在校验通过后替换目标，并各自清理临时文件。
+                    # 回退时不能删除原文件，也不能删除其他进程刚写入的有效文件。
+                    pass
             if not ok:
                 net._download(url, dest, on_bytes, sha1=sha1, size=size)
             return ("=", str(dest))
         except Exception as exc:  # noqa: BLE001
-            try:
-                dest.unlink(missing_ok=True)
-            except Exception:
-                pass
-            return ("!", f"{dest}|{exc}")
+            error = " ".join(str(exc).splitlines())
+            return ("!", f"{dest}|{error}")
 
     pending = deque(jobs)
     lock = threading.Lock()
