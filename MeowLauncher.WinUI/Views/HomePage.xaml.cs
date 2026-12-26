@@ -336,6 +336,9 @@ public sealed partial class HomePage : Page
         LayoutButton.Visibility = Visibility.Visible;
         LayoutButton.Opacity = onBoard ? 1 : 0;
         LayoutButton.IsHitTestVisible = onBoard;
+        LayoutButton.IsEnabled = onBoard;
+        LayoutButton.IsTabStop = onBoard;
+        AutomationProperties.SetAccessibilityView(LayoutButton, onBoard ? AccessibilityView.Content : AccessibilityView.Raw);
         BoardFooter.Visibility = Visibility.Visible;
         BoardFooter.Opacity = onBoard ? 1 : 0;
         BoardFooter.IsHitTestVisible = onBoard;
@@ -2086,7 +2089,11 @@ public sealed partial class HomePage : Page
         ShowToast(InfoBarSeverity.Success, "已恢复默认", "小组件已恢复默认排布。");
     }
 
-    private void LayoutButton_Click(object sender, RoutedEventArgs e) => ToggleLayoutEditing();
+    private void LayoutButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_simpleMode && _screen != 1) return;
+        ToggleLayoutEditing();
+    }
 
     private void PrevPage_Click(object sender, RoutedEventArgs e)
     {
@@ -2137,9 +2144,10 @@ public sealed partial class HomePage : Page
         var editing = _editMode;
         LayoutButton.Width = editing ? (showText ? 76 : 36) : 36;
         LayoutButton.Padding = editing && showText ? new Thickness(14, 0, 14, 0) : new Thickness(0);
-        LayoutButton.Background = editing
-            ? ResBrush("AppAccentBrush", Color.FromArgb(255, 47, 163, 90))
-            : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        if (editing)
+            LayoutButton.Background = ResBrush("AppAccentBrush", Color.FromArgb(255, 47, 163, 90));
+        else
+            LayoutButton.ClearValue(Control.BackgroundProperty); // restore the style's themed, visible chip surface
         LayoutButtonText.Visibility = editing && showText ? Visibility.Visible : Visibility.Collapsed;
         LayoutButtonText.Foreground = ResBrush("AppAccentTextBrush", Microsoft.UI.Colors.White);
     }

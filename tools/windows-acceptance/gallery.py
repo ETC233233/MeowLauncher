@@ -7,7 +7,7 @@ import re
 import shutil
 import struct
 from urllib.parse import quote
-from routes import routes
+from routes import routes, public_beta_routes
 
 
 def stage(folder, destination, commit, prefix):
@@ -16,7 +16,7 @@ def stage(folder, destination, commit, prefix):
         raise ValueError("Report and candidate commit differ")
     if report.get("diagnostic_only") or report.get("layout") not in (None,"publish"):
         raise ValueError("Diagnostic package layout is not application acceptance; do not stage for publication")
-    allowed = {r[1] for r in routes}
+    allowed = {r[1] for r in (public_beta_routes() if report.get("channel")=="beta" else routes)}
     captured = [r for r in report["routes"] if r["status"] == "captured" and not r.get("review_only_feature")]
     if not captured:
         raise ValueError("No captured routes; do not make a gallery")

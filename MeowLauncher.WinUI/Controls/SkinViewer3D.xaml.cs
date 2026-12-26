@@ -83,6 +83,10 @@ public sealed partial class SkinViewer3D : UserControl
 
     /// <summary>true 表示当前由 WebView2 渲染。</summary>
     public bool IsUsingWebView => _ready && !_failed && _skinApplied;
+    public bool IsUnavailable => _failed;
+
+    /// <summary>Host may show an existing local static preview outside the WebView tree.</summary>
+    public event Action? PreviewUnavailable;
 
     /// <summary>改完皮肤/披风后强制把当前属性再下发一次，不重建 WebView。</summary>
     public void ForceRefresh()
@@ -96,7 +100,8 @@ public sealed partial class SkinViewer3D : UserControl
     public void StartPreview()
     {
         _requested = true;
-        TryStartPreview();
+        if (_failed) PreviewUnavailable?.Invoke();
+        else TryStartPreview();
     }
 
     private void TryStartPreview()
@@ -120,10 +125,11 @@ public sealed partial class SkinViewer3D : UserControl
             // keep the control in layout while its background initialization runs.
             Web.Opacity = 0;
             Web.Visibility = Visibility.Visible;
-            var env = await SkinRenderView.PrewarmAsync();
-            if (env is not null) await Web.EnsureCoreWebView2Async(env);
-            else await Web.EnsureCoreWebView2Async();
-            App.Trace("[SkinViewer3D] EnsureCoreWebView2Async returned; checking core");
+            // Onboarding succeeds on the same hosts using the default
+            // environment. Do not pass the separately prewarmed offscreen
+            // renderer environment to this interactive WebView.
+            await Web.EnsureCoreWebView2Async();
+            App.Trace("[SkinViewer3D] Default EnsureCoreWebView2Async returned; checking core");
 
             // EnsureCoreWebView2Async can complete before the property appears;
             // onboarding already guards this exact null-reference path.
@@ -253,7 +259,8 @@ public sealed partial class SkinViewer3D : UserControl
 
     private void QueuePush()
     {
-        if (!_ready || _failed) return;
+        if (_failed) { PreviewUnavailable?.Invoke(); return; }
+        if (!_ready) return;
         if (_pushing) { _pushAgain = true; return; }
         _ = PushAsync();
     }
@@ -382,5 +389,6 @@ public sealed partial class SkinViewer3D : UserControl
         ErrorText.Text = "3D 预览加载失败";
         ErrorText.VerticalAlignment = VerticalAlignment.Center;
         ErrorText.Visibility = Visibility.Visible;
+        PreviewUnavailable?.Invoke();
     }
 }

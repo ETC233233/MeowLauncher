@@ -12,7 +12,7 @@ import time
 from ctypes import wintypes
 from datetime import datetime, timezone
 
-from routes import gates, routes, scope
+from routes import gates, routes, scope, public_beta_routes
 from startup_diagnostics import snapshot
 from local_fixture import seed
 
@@ -290,8 +290,61 @@ class Desktop:
         self.home_original_rect=None
         time.sleep(.8)
 
+    def assert_absent(self,selectors):
+        for selector in selectors.split("|"):
+            try: self.find(selector,2)
+            except NoControl: continue
+            raise Blocked("Unexpected public doctor entry visible: "+selector)
+
+    def public_failed_task_gate(self,fixture_id):
+        # Require a visible *failed task row*, not just the drawer/chip.
+        # The fixture title, failed-row copy button and no-account detail must
+        # all be under the task-list's own accessible subtree.
+        # The ItemsControl may itself have no peer on some WinUI builds.
+        # In that case climb the actual visible copy button's UIA ancestors
+        # until the fixture title and exact no-account failure share its row.
+        reason="还没有登录 Minecraft 账号，请先在账户页添加账户。"
+        copy=self.find("复制诊断信息",20)
+        try:
+            scope=self.find("#FailedTasksList",4)
+            self.find(fixture_id,10,parent=scope)
+            self.find(reason,15,parent=scope)
+        except NoControl:
+            matched=False
+            scope=copy
+            for _ in range(7):
+                scope=scope.parent()
+                if scope is None or scope.element_info==self.root.element_info: break
+                try:
+                    self.find(fixture_id,1,parent=scope)
+                    self.find(reason,1,parent=scope)
+                    matched=True
+                    break
+                except NoControl: continue
+            if not matched:
+                raise Blocked("Could not correlate the genuine failed row to the expected no-account fixture")
+        self.assert_absent("诊断这次游戏启动|Meow Doctor|#DoctorButton")
+        return {"failed_row":fixture_id,"failure_reason":"signed-out account guard (no game/client install)",
+                "positive_markers":["copy diagnostics","no-account failure message"],"doctor_entry_visible":False}
+
     def click(self, query):
         self.foreground()
+        if query=="DISABLE_UPDATE_CHECK":
+            checkbox=self.find("@CheckBox:自动检查更新",20)
+            value=checkbox.element_info.element.GetCurrentPropertyValue(30086)
+            if value==1: self.mouse_element(checkbox,query)
+            if checkbox.element_info.element.GetCurrentPropertyValue(30086)!=0:
+                raise Blocked("Could not confirm automatic update check switched off in actual OOBE")
+            return
+        if query=="ASSERT_SIGNED_OUT":
+            self.marker("未登录&&添加账户",10)
+            return
+        if query=="OPEN_FAILED_TASK":
+            # Real task center interaction after the real failed fixture launch.
+            # It is forbidden to proceed through login, download or Java dialogs.
+            self.click("#Trigger")
+            self.click("@RadioButton:任务")
+            return
         if query.startswith("SCROLL_TO:"):
             name=query.split(":",1)[1]
             for _ in range(5):
@@ -457,6 +510,42 @@ def wait_onboarding():
     raise Blocked("Normal onboarding finish marker not reached")
 
 
+SKIN_READY = "3D 预览已就绪"
+SKIN_STATIC = "3D 预览不可用 · 本地皮肤头像（静态）"
+SKIN_ERROR = "3D 预览加载失败"
+SKIN_STATIC_RENDER_TRACE = "[SkinViewer3D] 已显示实际本地皮肤静态头像（非交互 3D）"
+
+
+def wait_skin_preview(ui, trace):
+    # The explicit error may precede the asynchronous static-head render.
+    # UIA can discover an opacity-zero caption before a valid PNG is painted;
+    # require the actual production PreviewRendered trace AND the caption.
+    deadline = time.monotonic() + 35
+    error_deadline = None
+    while time.monotonic() < min(deadline, error_deadline or deadline):
+        try:
+            el = ui.find(SKIN_READY + "|" + SKIN_STATIC + "|" + SKIN_ERROR, 1.5)
+        except NoControl:
+            continue
+        label = el.element_info.name
+        if label == SKIN_READY:
+            return dict(skin_preview_mode="interactive-3D")
+        if error_deadline is None:
+            error_deadline = time.monotonic() + 10
+        if label == SKIN_STATIC:
+            try:
+                rendered = SKIN_STATIC_RENDER_TRACE in trace.read_text(encoding="utf8", errors="replace")[-524288:]
+            except OSError:
+                rendered = False
+            if rendered:
+                return dict(skin_preview_mode="static-head-fallback", static_head_render_trace=True,
+                            limitation="Actual local static skin avatar rendered; interactive WebGL/3D unavailable.")
+        time.sleep(.3)
+    # No rendered avatar is explicitly a renderer failure, not a successful page or 2D preview.
+    ui.marker(SKIN_ERROR, 3)
+    return dict(skin_preview_mode="error")
+
+
 def main():
     import argparse
     parser = argparse.ArgumentParser()
@@ -464,17 +553,20 @@ def main():
     parser.add_argument("out", type=Path)
     a = parser.parse_args()
     a.out.mkdir(parents=True, exist_ok=False)
-    rows = [dict(id=slug, phase=phase, status="not-run", **({"review_only_feature":True} if slug in {"doctor-empty","fixture-doctor"} else {})) for phase, slug, *_ in routes]
+    channel=os.getenv("CANDIDATE_CHANNEL","review")
+    if channel not in {"review","beta"}: raise Blocked("Unknown CI build channel")
+    candidate_routes=public_beta_routes() if channel=="beta" else routes
+    rows = [dict(id=slug, phase=phase, status="not-run", **({"review_only_feature":True} if slug in {"doctor-empty","fixture-doctor"} else {})) for phase, slug, *_ in candidate_routes]
     report = dict(commit=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
                   run_id=os.getenv("GITHUB_RUN_ID"), run_attempt=os.getenv("GITHUB_RUN_ATTEMPT"),
-                  status="running", layout=os.getenv("CANDIDATE_LAYOUT","publish"),
+                  status="running", layout=os.getenv("CANDIDATE_LAYOUT","publish"), channel=channel,
                   network="public-catalog read-only" if os.getenv("CANDIDATE_PUBLIC_CATALOG")=="1" else "offline",
                   profile="fresh; no signed-in accounts or installed game; later clearly-labelled local fixtures",
                   inventory={key:dict(phases=phases, not_covered=gap) for key,(phases,gap) in scope.items()},
                   review_only_features={"Meow Doctor":"Owner deferred from public 1.0; Review-only diagnostic evidence, not a public release feature."},
                   release_blockers={
                       "premium_microsoft_oauth_and_social":{"status":"not-run","reason":"No authorized premium test credentials, friends or real social account."},
-                      "minecraft_install_and_real_launch":{"status":"not-run","reason":"No licensed game/runtime fixture or actual gameplay; local fixture is metadata-only."},
+                      "minecraft_install_and_real_launch":{"status":"not-run","reason":"No licensed game/runtime fixture or actual gameplay; local fixture is metadata-only. Public Beta intentional no-account failed task is not game launch or install certification."},
                       "valid_world_and_gameplay_screenshot":{"status":"not-run","reason":"Local disposable world/preview fixtures are not gameplay data."},
                       "signed_online_component_and_room":{"status":"not-run","reason":"No authorized online identity pair, signed service config or room endpoint fixture."},
                       "production_installer_and_installed_upgrade":{"status":"not-run","reason":"Private installer/signing recipe and installed production baseline unavailable; portable rehearsal is separate."},
@@ -522,7 +614,7 @@ def main():
         ui = Desktop(full_window(proc,report))
         report["windows_build"] = sys.getwindowsversion().build
         report["window_dpi"] = ctypes.windll.user32.GetDpiForWindow(wintypes.HWND(ui.h))
-        for row_, (phase, slug, clicks, marker, after) in zip(rows, routes):
+        for row_, (phase, slug, clicks, marker, after) in zip(rows, candidate_routes):
             try:
                 if proc.poll() is not None:
                     row_.update(status="blocked",reason="Launcher exited in an earlier route: "+f"0x{proc.returncode&0xffffffff:08x}")
@@ -555,14 +647,16 @@ def main():
                         ui.click(click)
                 if slug=="home":
                     wait_onboarding()
+                    if channel=="beta":
+                        expected_version="1.0.0-"+os.environ["CANDIDATE_BETA_BUILD"]
+                        ui.find(expected_version,15)
+                        prefs=Path(os.environ["LOCALAPPDATA"])/"MeowLauncher.WinUI"/"app.json"
+                        if json.loads(prefs.read_text(encoding="utf8")).get("CheckUpdatesOnStartup") is not False:
+                            raise Blocked("Public Beta OOBE automatic update setting was not saved off")
+                        report["public_beta_version_observed"]=expected_version
                 if slug=="account-offline-skin":
-                    preview=ui.find("3D 预览已就绪|3D 预览暂不可用 · 当前为皮肤正面预览（2D）|本地皮肤正面预览（2D）|暂无可用的本地皮肤|3D 预览暂不可用 · 无可用的本地皮肤|3D 预览加载失败",35)
-                    label=preview.element_info.name
-                    row_["skin_preview_mode"]=("static-2D-fallback" if "2D" in label else
-                                               "error" if any(x in label for x in ("失败","暂无可用","无可用")) else "interactive-3D")
-                    if row_["skin_preview_mode"]=="static-2D-fallback":
-                        ui.marker("本地皮肤正面预览（2D）&&3D 预览暂不可用 · 当前为皮肤正面预览（2D）")
-                        row_["limitation"]="Native 2D fallback is present; interactive WebGL/3D not verified."
+                    trace=Path(os.environ["LOCALAPPDATA"])/"MeowLauncher.WinUI"/"trace.log"
+                    row_.update(wait_skin_preview(ui,trace))
                 if slug=="get-online" and report["network"]!="offline":
                     # Normal visible source control; use the public official
                     # provider rather than assuming the default mirror responds.
@@ -571,6 +665,12 @@ def main():
                 if slug=="get-online" or (slug.startswith("online-") and slug not in {"online-project-detail","online-source-menu"}):
                     ui.online_terminal()
                 ui.marker(marker,45 if phase.startswith(("oobe","download","online")) else 25)
+                if channel=="beta" and slug in {"instance-mods","fixture-mods"}:
+                    ui.assert_absent("Meow Doctor 诊断当前实例|Meow Doctor|#DoctorButton")
+                    row_["public_doctor_gate"]={"entry":"empty instance" if slug=="instance-mods" else "populated fixture instance","doctor_entry_visible":False}
+                if channel=="beta" and slug=="public-failed-launch-doctor-absent":
+                    from local_fixture import INSTANCE
+                    row_["public_doctor_gate"]=ui.public_failed_task_gate(INSTANCE)
                 time.sleep(2.0 if slug in {"home-widgets","home-edit","get-download","task-island"} else .8)
                 ui.marker(marker)
                 popup={"account-menu":"添加离线账户","online-source-menu":"官方"}.get(slug)
@@ -583,8 +683,8 @@ def main():
                     ui.restore_home()
                 elif after:
                     ui.click(after)
-                if row_.get("skin_preview_mode")=="error":
-                    row_.update(status="blocked",reason="Skin page reached but 3D preview explicitly reports load failure; 3D rendering not verified")
+                if row_.get("skin_preview_mode") in {"error", "static-head-fallback"}:
+                    row_.update(status="blocked",reason="Skin page reached; " + row_.get("limitation","3D preview explicitly reports load failure; interactive 3D not verified."))
 
             except PrerequisiteAbsent as e:
                 row_.update(status="prerequisite-absent",reason=str(e))

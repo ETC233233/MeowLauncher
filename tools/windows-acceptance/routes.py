@@ -112,3 +112,27 @@ scope = {
     "D-05": (["account"], "Microsoft identity/authorization, external browser, profile and social actions."),
     "D-06": ([], "Persistent reset/update and task confirmations on disposable fixtures."),
 }
+
+
+def public_beta_routes():
+    """Same actual click driver, but public channel does not expose Review Doctor.
+    Populate the disposable fixture before creating any account, so one intentional
+    no-account launch can produce a legitimate failure record without game download."""
+    normal=[r for r in routes if r[1] not in {"doctor-empty","fixture-doctor"}]
+    fixtures=[r for r in normal if r[1].startswith("fixture-")]
+    ordinary=[r for r in normal if not r[1].startswith("fixture-")]
+    output=[]
+    for phase,slug,clicks,mark,after in ordinary:
+        if slug=="oobe-updates":
+            clicks=clicks+["DISABLE_UPDATE_CHECK"]
+        if slug=="account":
+            # Deliberately fail a real launch on the non-executable fixture while
+            # still signed out. Backend rejects absent auth before core/game repair.
+            for item in fixtures:
+                output.append(item)
+                if item[1]=="fixture-version-details":
+                    output.append(row("public-doctor-gate","public-failed-launch-doctor-absent",
+                                      "#NavAccount;ASSERT_SIGNED_OUT;#NavInstance;打开全部实例;"+INSTANCE+";启动该版本;OPEN_FAILED_TASK",
+                                      INSTANCE+"&&复制诊断信息","关闭任务与通知"))
+        output.append((phase,slug,clicks,mark,after))
+    return output

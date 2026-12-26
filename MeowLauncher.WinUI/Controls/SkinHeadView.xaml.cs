@@ -25,6 +25,9 @@ public sealed partial class SkinHeadView : UserControl
     private bool _pending;
     private string? _lastKey;
 
+    /// <summary>Signals only after a valid local skin has been rendered and assigned.</summary>
+    public event EventHandler? PreviewRendered;
+
     /// <summary>没有皮肤文件时是否改用自带的默认头像（猫）。默认开：永远有头像，不再露出占位色块。</summary>
     public bool UseDefaultWhenMissing { get; set; } = true;
 
@@ -101,6 +104,7 @@ public sealed partial class SkinHeadView : UserControl
             HeadImage.Source = image;
             HeadImage.Visibility = Visibility.Visible;
             _lastKey = key;
+            PreviewRendered?.Invoke(this, EventArgs.Empty);
         }
         catch
         {

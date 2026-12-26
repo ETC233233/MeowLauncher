@@ -118,13 +118,20 @@ jobs:
         include:
           - os: windows-2022
             network: offline
+            channel: review
           - os: windows-2025
             network: public-catalog
+            channel: review
+          - os: windows-2025
+            network: public-catalog
+            channel: beta
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
       CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       CANDIDATE_LAYOUT: publish
+      CANDIDATE_CHANNEL: ${{ matrix.channel }}
+      CANDIDATE_BETA_BUILD: 01226-${{ github.run_number }}
       CANDIDATE_PUBLIC_CATALOG: ${{ matrix.network == 'public-catalog' && '1' || '0' }}
       PYTHONUTF8: "1"
     steps:
@@ -139,8 +146,12 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - name: Publish real debug launcher and Windows App SDK runtime to disposable directory
+      - name: Publish real Review launcher and Windows App SDK runtime to disposable directory
+        if: matrix.channel == 'review'
         run: dotnet publish MeowLauncher.WinUI/MeowLauncher.WinUI.csproj -c Debug -p:Platform=x64 -r win-x64 -p:WindowsAppSDKSelfContained=true --self-contained true -o "$env:RUNNER_TEMP/candidate-ui"
+      - name: Publish real unpromoted public Beta launcher and Windows App SDK runtime (local only)
+        if: matrix.channel == 'beta'
+        run: dotnet publish MeowLauncher.WinUI/MeowLauncher.WinUI.csproj -c Release -p:Platform=x64 -r win-x64 -p:WindowsAppSDKSelfContained=true --self-contained true -p:MeowChannel=beta -p:MeowVersion=1.0.0 "-p:MeowBuildId=$env:CANDIDATE_BETA_BUILD" -o "$env:RUNNER_TEMP/candidate-ui"
       - name: Install desktop test dependencies
         run: python -m pip install pywinauto==0.6.9 pywin32==311 pillow==11.3.0 comtypes==1.4.11 six==1.17.0
       - name: Build HWND-only compositor capture helper (PrintWindow fallback if SDK unavailable)
@@ -161,7 +172,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: winui-evidence-${{ env.CANDIDATE_SHA }}-${{ matrix.os }}-publish-${{ matrix.network }}-${{ github.run_attempt }}
+          name: winui-evidence-${{ env.CANDIDATE_SHA }}-${{ matrix.os }}-publish-${{ matrix.channel }}-${{ matrix.network }}-${{ github.run_attempt }}
           retention-days: 14
           if-no-files-found: error
           path: |
