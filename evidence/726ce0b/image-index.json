@@ -1,0 +1,233 @@
+[
+  {
+    "name": "account",
+    "path": "offline/account.png",
+    "side": "offline",
+    "sha256": "e73d68562e86bf684acbe6288670b691b98b6ad7cd4df527dfebdd89b19594c7",
+    "status": "visually reviewed route evidence"
+  },
+  {
+    "name": "fixture-archive-dialog",
+    "path": "offline/fixture-archive-dialog.png",
+    "side": "offline",
+    "sha256": "420c7c8b2fda84bf343b2814067d988e45c4858eb82515f424feb656d64c37f3",
+    "status": "visually reviewed route evidence"
+  },
+  {
+    "name": "fixture-disabled-mods",
+    "path": "offline/fixture-disabled-mods.png",
+    "side": "offline",
+    "sha256": "623c68297e54a65f964fb77f863b64dd16a5018bc3aa98965b52403d319e718e",
+    "status": "visually reviewed route evidence"
+  },
+  {
+    "name": "fixture-doctor",
+    "path": "offline/fixture-doctor.png",
+    "side": "offline",
+    "sha256": "684daef8648cdb0fa12b5fbff9c6344fada1f84b902f843bde0eb6a6c560fa10",
+    "status": "visually reviewed route evidence"
+  },
+  {
+    "name": "fixture-enabled-mods",
+    "path": "offline/fixture-enabled-mods.png",
+    "side": "offline",
+    "sha256": "5f485156fa5c932c39371617430c8b4be58f9d49f436347773288490dfbeb8c6",
+    "status": "visually reviewed route evidence"
+  },
+  {
+    "name": "fixture-mods",
+    "path": "offline/fixture-mods.png",
+    "side": "offline",
+    "sha256": "4d604b26afa516424e8369210e20a332df4159b1ac25fe8e42efc6c8226d9dd9",
+    "status": "visually reviewed route evidence"
+  },
+  {
+    "name": "fixture-rename-dialog",
+    "path": "offline/fixture-rename-dialog.png",
+    "side": "offline",
+    "sha256": "97e78cca53cbc20f8447d6cdead42cb2f2e459cc10b9421588d16b767d08732b",
+    "status": "visually reviewed route evidence"
+  },
+  {
+    "name": "fixture-resourcepacks",
+    "path": "offline/fixture-resourcepacks.png",
+    "side": "offline",
+    "sha256": "22129fbfa4232a042402d8a0d1bedc78500239a21667918c135bd96bfd48bec0",
+    "status": "visually reviewed route evidence"
+  },
+  {
+    "name": "fixture-screenshots",
+    "path": "offline/fixture-screenshots.png",
+    "side": "offline",
+    "sha256": "d41b7e652ac20e248a5c4bca6df942e951c9d8e12ef9aabdda940c46afe0dd4f",
+    "status": "visually reviewed route evidence"
+  },
+  {
+    "name": "fixture-shaders",
+    "path": "offline/fixture-shaders.png",
+    "side": "offline",
+    "sha256": "ba36f1a1fc78ed028e11a447fce013d80a94d186a0fff3e2905c9877e405e319",
+    "status": "visually reviewed route evidence"
+  },
+  {
+    "name": "fixture-version-details",
+    "path": "offline/fixture-version-details.png",
+    "side": "offline",
+    "sha256": "41b32dad6bb358cc42a91a2017b97b4b9c62c471baaad71b2641735cdce8994e",
+    "status": "visually reviewed route evidence"
+  },
+  {
+    "name": "fixture-worlds",
+    "path": "offline/fixture-worlds.png",
+    "side": "offline",
+    "sha256": "cb1408c71822619c62774418009f2566dc6ba6812b89eef678969c9bc665e2ae",
+    "status": "visually reviewed route evidence"
+  },
+  {
+    "name": "get-download",
+    "path": "offline/get-download.png",
+    "side": "offline",
+    "sha256": "1af6efd237c0f27811936c5949c6fe8321606e8bbb398a1f98d878c52d43415b",
+    "status": "visually reviewed route evidence"
+  },
+  {
+    "name": "get-online",
+    "path": "offline/get-online.png",
+    "side": "offline",
+    "sha256": "c6038b9addce75891135de1da20fb61d135c30c2bc8b15f210291859cc3c3ad2",
+    "status": "visually reviewed route evidence"
+  },
+  {
+    "name": "global-search",
+    "path": "offline/global-search.png",
+    "side": "offline",
+    "sha256": "bd2a0ab85486a95f105a447ba51123eb9ae43c6fb938258ab7b0f27a0c882dc8",
+    "status": "visually reviewed route evidence"
+  },
+  {
+    "name": "home",
+    "path": "offline/home.png",
+    "side": "offline",
+    "sha256": "422881b1032856fb1347e130c41119ca2c746a7e2e7eea93a5c4362c024512fd",
+    "status": "visually reviewed route evidence"
+  },
+  {
+    "name": "online-datapacks",
+    "path": "offline/online-datapacks.png",
+    "side": "offline",
+    "sha256": "db6a9256567cc5734c3cef260b39b225b8550c19da788c86cf77510e86a575ab",
+    "status": "visually reviewed route evidence"
+  },
+  {
+    "name": "online-modpacks",
+    "path": "offline/online-modpacks.png",
+    "side": "offline",
+    "sha256": "36929552661707876ec92b644a1bfd488e54a3e03299702a0021132697d9d457",
+    "status": "visually reviewed route evidence"
+  },
+  {
+    "name": "online-mods",
+    "path": "offline/online-mods.png",
+    "side": "offline",
+    "sha256": "3020b8e1f56bf429865d4301ff2da23d62c8a7951bb031c6145382060631c2f3",
+    "status": "visually reviewed route evidence"
+  },
+  {
+    "name": "online-resourcepacks",
+    "path": "offline/online-resourcepacks.png",
+    "side": "offline",
+    "sha256": "9f87911710f293898e915f8b1b222a58cb3538da3a95bc9333e74ec310e8b25a",
+    "status": "visually reviewed route evidence"
+  },
+  {
+    "name": "online-shaders",
+    "path": "offline/online-shaders.png",
+    "side": "offline",
+    "sha256": "224e6655b8adfeca31d158bc0372c71ee162774afe7803c38d235b899d3e2a23",
+    "status": "visually reviewed route evidence"
+  },
+  {
+    "name": "oobe-account",
+    "path": "offline/oobe-account.png",
+    "side": "offline",
+    "sha256": "395af426af633efbc703bebb82b22781cf4c102c7cea0f9181d7d563342804ea",
+    "status": "visually reviewed route evidence"
+  },
+  {
+    "name": "oobe-appearance",
+    "path": "offline/oobe-appearance.png",
+    "side": "offline",
+    "sha256": "fbfe28a218ca4da85a7c82e5f09ea96fedeb81238d4ca757d51f1f3ff4e834d3",
+    "status": "visually reviewed route evidence"
+  },
+  {
+    "name": "oobe-directory",
+    "path": "offline/oobe-directory.png",
+    "side": "offline",
+    "sha256": "2b92b7bc32d418416b4cb146804294821d7d19743cf18983150fb4dd2286c5a2",
+    "status": "visually reviewed route evidence"
+  },
+  {
+    "name": "oobe-summary",
+    "path": "offline/oobe-summary.png",
+    "side": "offline",
+    "sha256": "d49faf3f1422e734d714886995e0c38a2b91ed808c9d86b077d19f68c029d143",
+    "status": "visually reviewed route evidence"
+  },
+  {
+    "name": "oobe-updates",
+    "path": "offline/oobe-updates.png",
+    "side": "offline",
+    "sha256": "467d8a28d9d81adcec4aa77b493098ecce59c04242ad7da70a0251853d799336",
+    "status": "visually reviewed route evidence"
+  },
+  {
+    "name": "oobe-welcome",
+    "path": "offline/oobe-welcome.png",
+    "side": "offline",
+    "sha256": "2a03d8e7f44d30541abd522406ab4cfd35ac90a89497713c61a4c7174ab93f3e",
+    "status": "visually reviewed route evidence"
+  },
+  {
+    "name": "settings-appearance",
+    "path": "offline/settings-appearance.png",
+    "side": "offline",
+    "sha256": "74401b794a465506abe05ee1095726ff1ba33e5f6409125c1005114aec9d76ff",
+    "status": "visually reviewed route evidence"
+  },
+  {
+    "name": "settings-general",
+    "path": "offline/settings-general.png",
+    "side": "offline",
+    "sha256": "b1d9a6d450f6073c5fd881647d68da4e4336e6ea4ba4598fdc0d773f6d1ef26b",
+    "status": "visually reviewed route evidence"
+  },
+  {
+    "name": "versions",
+    "path": "offline/versions.png",
+    "side": "offline",
+    "sha256": "eac9022420bbe50817fe4f838f5e7d8d7fbdcf5b52ed0e3c4f890a659148e025",
+    "status": "visually reviewed route evidence"
+  },
+  {
+    "name": "get-historical",
+    "path": "public-catalog/get-historical.png",
+    "side": "public-catalog",
+    "sha256": "e485ebd5f6b87b0880a04ac5726d6e0a8bd5cf20c55f628dd0e655fb6a993337",
+    "status": "visually reviewed route evidence"
+  },
+  {
+    "name": "get-snapshots",
+    "path": "public-catalog/get-snapshots.png",
+    "side": "public-catalog",
+    "sha256": "a4e084e0c79fe2b3a2bc16be08b668b163fe4ea01e5491c62a3c0d61f955abcf",
+    "status": "visually reviewed route evidence"
+  },
+  {
+    "name": "version-detail",
+    "path": "public-catalog/version-detail.png",
+    "side": "public-catalog",
+    "sha256": "eb184f45d672cc440c08892c926eaa33fa37bdd5ebdbecdd1c00cd3a163f1c42",
+    "status": "observed / return failed"
+  }
+]
