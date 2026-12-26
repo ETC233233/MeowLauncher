@@ -194,6 +194,60 @@ class Desktop:
             raise Blocked("Click target is not an unobscured app-owned surface")
         return h,pos
 
+    def click_diagnostics(self,el):
+        info=el.element_info
+        box=el.rectangle()
+        surface,pos=self.element_surface(el)
+        def read(property_):
+            try: return getattr(info.element,property_)
+            except Exception: return "unavailable"
+        details=dict(name=info.name,automation_id=info.automation_id,control_type=info.control_type,
+                     rect=[box.left,box.top,box.right,box.bottom],point=list(pos),
+                     enabled=el.is_enabled(),visible=el.is_visible(),
+                     item_status=read("CurrentItemStatus"),offscreen=read("CurrentIsOffscreen"),
+                     native_class=self.wg.GetClassName(surface))
+        try:
+            from pywinauto.uia_element_info import UIAElementInfo
+            hit=UIAElementInfo.from_point(*pos)
+            if hit.process_id==self.pid:
+                details["uia_hit"]={"name":hit.name,"automation_id":hit.automation_id,"control_type":hit.control_type}
+            else:
+                details["uia_hit"]="not app-owned"
+        except Exception as e:
+            details["uia_hit"]="unavailable: "+type(e).__name__
+        return details
+
+    def home_edit_action(self,before,expected,row_,out,entering):
+        label="enter" if entering else "exit"
+        el=self.find(before,15)
+        event=self.click_diagnostics(el)
+        row_.setdefault("edit_interactions",{})[label]=event
+        self.mouse_element(el,before)
+        try:
+            self.marker(expected,5)
+            event["input_method"]="physical-pointer"
+            return
+        except NoControl:
+            event["pointer_result"]="requested edit state was not observed after actual click"
+        try:
+            proof=self.capture(out/("diagnostic-home-edit-"+label+"-mouse.png"),require_distinct=False)
+            event["pointer_attempt_image"]=proof
+        except Blocked as e:
+            event["pointer_attempt_capture"]=str(e)
+        # Invoke the same visible enabled production button through normal UI
+        # accessibility. This does not establish physical pointer acceptance.
+        el=self.find(before,5)
+        event["before_invoke"]=self.click_diagnostics(el)
+        if not el.is_enabled() or not el.is_visible():
+            raise Blocked("Visible enabled edit control was not available for accessibility invocation")
+        try:
+            el.iface_invoke.Invoke()
+        except Exception as e:
+            raise Blocked("Normal UIA Invoke failed on the edit control: "+type(e).__name__) from e
+        self.marker(expected,10)
+        event["input_method"]="native-UIA-Invoke"
+        row_["interaction_limitation"]="Home edit worked via real accessibility Invoke, but physical-pointer result remains unverified."
+
     def mouse_element(self,el,query):
         if not el.is_enabled():
             raise Blocked("Disabled control: " + query)
@@ -360,7 +414,7 @@ class Desktop:
             wg.ReleaseDC(hwnd, rawdc)
         yield img, "PrintWindow-client"
 
-    def capture(self,target,popup_marker=None):
+    def capture(self,target,popup_marker=None,require_distinct=True):
         from PIL import ImageStat
         hwnd=self.h
         if popup_marker is not None:
@@ -375,12 +429,12 @@ class Desktop:
                     if max(ImageStat.Stat(body).stddev)<5 or len(body.getcolors(16000) or [])<32:
                         continue
                     sig=hashlib.sha256(img.tobytes()).hexdigest()
-                    if sig==self.previous:
+                    if require_distinct and sig==self.previous:
                         # Never substitute a different provider just to disguise a repeated frame.
                         break
                     self.foreground()
                     img.save(target,format="PNG")
-                    self.previous=sig
+                    if require_distinct: self.previous=sig
                     return dict(image=target.name,sha256=sha(target),width=width,height=height,provider=provider,surface="owned-popup" if hwnd!=self.h else "main-window")
             except Blocked:
                 # A transient compositor/PrintWindow failure is not a pass.
@@ -410,13 +464,14 @@ def main():
     parser.add_argument("out", type=Path)
     a = parser.parse_args()
     a.out.mkdir(parents=True, exist_ok=False)
-    rows = [dict(id=slug, phase=phase, status="not-run") for phase, slug, *_ in routes]
+    rows = [dict(id=slug, phase=phase, status="not-run", **({"review_only_feature":True} if slug in {"doctor-empty","fixture-doctor"} else {})) for phase, slug, *_ in routes]
     report = dict(commit=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
                   run_id=os.getenv("GITHUB_RUN_ID"), run_attempt=os.getenv("GITHUB_RUN_ATTEMPT"),
                   status="running", layout=os.getenv("CANDIDATE_LAYOUT","publish"),
                   network="public-catalog read-only" if os.getenv("CANDIDATE_PUBLIC_CATALOG")=="1" else "offline",
                   profile="fresh; no signed-in accounts or installed game; later clearly-labelled local fixtures",
                   inventory={key:dict(phases=phases, not_covered=gap) for key,(phases,gap) in scope.items()},
+                  review_only_features={"Meow Doctor":"Owner deferred from public 1.0; Review-only diagnostic evidence, not a public release feature."},
                   release_blockers={
                       "premium_microsoft_oauth_and_social":{"status":"not-run","reason":"No authorized premium test credentials, friends or real social account."},
                       "minecraft_install_and_real_launch":{"status":"not-run","reason":"No licensed game/runtime fixture or actual gameplay; local fixture is metadata-only."},
@@ -469,6 +524,9 @@ def main():
         report["window_dpi"] = ctypes.windll.user32.GetDpiForWindow(wintypes.HWND(ui.h))
         for row_, (phase, slug, clicks, marker, after) in zip(rows, routes):
             try:
+                if proc.poll() is not None:
+                    row_.update(status="blocked",reason="Launcher exited in an earlier route: "+f"0x{proc.returncode&0xffffffff:08x}")
+                    continue
                 if slug in gates:
                     selector, reason = gates[slug]
                     try:
@@ -477,7 +535,9 @@ def main():
                         row_.update(status="prerequisite-absent", reason=reason)
                         continue
                 for click in clicks:
-                    if click=="FIXTURE":
+                    if slug=="home-edit":
+                        ui.home_edit_action(click,marker,row_,a.out,True)
+                    elif click=="FIXTURE":
                         report["local_fixture"]=seed(exe)
                     elif click=="RESIZE_HOME":
                         row_["native_resize"]=ui.resize_home()
@@ -515,12 +575,16 @@ def main():
                 ui.marker(marker)
                 popup={"account-menu":"添加离线账户","online-source-menu":"官方"}.get(slug)
                 row_.update(ui.capture(a.out / (slug + ".png"),popup), marker=marker, status="captured")
-                if after=="RESTORE_HOME":
+                if slug=="home-edit" and after:
+                    ui.home_edit_action("@Button:完成布局编辑","@Button:切换布局编辑",row_,a.out,False)
+                    if "interaction_limitation" in row_:
+                        row_["status"]="captured-accessibility-only"
+                elif after=="RESTORE_HOME":
                     ui.restore_home()
                 elif after:
                     ui.click(after)
                 if row_.get("skin_preview_mode")=="error":
-                    raise Blocked("Skin page reached, but renderer reports 3D preview load failure")
+                    row_.update(status="blocked",reason="Skin page reached but 3D preview explicitly reports load failure; 3D rendering not verified")
 
             except PrerequisiteAbsent as e:
                 row_.update(status="prerequisite-absent",reason=str(e))
@@ -538,7 +602,7 @@ def main():
                     except Exception as e:
                         row_.update(status="failed",reason="App window resize restoration failed: "+type(e).__name__)
                 write_report(a.out, report)
-        if any(r["status"] not in {"captured","prerequisite-absent"} for r in rows):
+        if any(r["status"] not in {"captured","prerequisite-absent"} for r in rows if not r.get("review_only_feature")):
             raise Blocked("Some UI routes failed; inspect route status, not just the image count")
         report["status"] = "captured-defined-routes"
     except Exception as e:
@@ -555,6 +619,8 @@ def main():
             failures=report["startup_diagnostics"].get("managed_exception_types",[])
             if failures:
                 report.update(status="blocked",reason="App recorded managed exception(s) during UI acceptance")
+            elif report["startup_diagnostics"].get("exit_before_cleanup") is not None:
+                report.update(status="blocked",reason="Launcher exited before the UI driver cleaned it up")
             print("Startup diagnostics:",json.dumps(report["startup_diagnostics"],ensure_ascii=False),flush=True)
             print("Candidate layout and windows:",json.dumps({k:report.get(k) for k in ("desktop","publish_layout","own_windows_last_observed")}),flush=True)
         if proc is not None and proc.poll() is None:

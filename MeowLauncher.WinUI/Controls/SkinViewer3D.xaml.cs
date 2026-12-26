@@ -2,15 +2,10 @@ using System;
 using System.IO;
 using System.Text;
 using System.Text.Json;
-using System.Runtime.InteropServices.WindowsRuntime;
-using Microsoft.UI.Xaml.Media.Imaging;
-using Windows.Graphics.Imaging;
-using Windows.Storage.Streams;
 using System.Threading.Tasks;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.Web.WebView2.Core;
 
@@ -18,7 +13,7 @@ namespace MeowLauncher.WinUI.Controls;
 
 /// <summary>
 /// 用开源 skinview3d（WebView2 内嵌本地页面）渲染 3D 皮肤，支持 classic/slim、披风与拖拽旋转。
-/// 资源全部落在 Assets/skinviewer（本地 vendor）；3D 不可用时仅使用真实本地皮肤作正面 2D 预览。
+/// 资源全部落在 Assets/skinviewer（本地 vendor）；未完成真实 3D 渲染时显示提示，不把加载页面误报为皮肤就绪。
 /// </summary>
 public sealed partial class SkinViewer3D : UserControl
 {
@@ -45,18 +40,21 @@ public sealed partial class SkinViewer3D : UserControl
         nameof(Yaw), typeof(double), typeof(SkinViewer3D),
         new PropertyMetadata(25d, (d, _) => ((SkinViewer3D)d).ApplyYaw()));
 
+    private bool _requested;
     private bool _initialized;
     private bool _ready;
     private bool _failed;
     private bool _pushing, _pushAgain, _skinApplied;
-    private int _fallbackGeneration, _requestId;
+    private int _requestId;
     private TaskCompletionSource<bool>? _skinAck;
 
     public SkinViewer3D()
     {
+        App.Trace("[SkinViewer3D] InitializeComponent begin");
         InitializeComponent();
-        Loaded += OnLoaded;
-        Unloaded += (_, _) => ++_fallbackGeneration;
+        App.Trace("[SkinViewer3D] InitializeComponent complete");
+        Loaded += (_, _) => TryStartPreview();
+        SizeChanged += (_, _) => { if (!_initialized) TryStartPreview(); };
     }
 
     public string? SkinPath
@@ -92,20 +90,55 @@ public sealed partial class SkinViewer3D : UserControl
         QueuePush();
     }
 
-    private async void OnLoaded(object sender, RoutedEventArgs e)
+    // AccountPage constructs its hidden skin view when the page is loaded. A
+    // WebView created under a collapsed ancestor may not yet have a CoreWebView2.
+    // Initialize only once that view was explicitly opened and has a layout.
+    public void StartPreview()
     {
+        _requested = true;
+        TryStartPreview();
+    }
+
+    private void TryStartPreview()
+    {
+        if (!_requested || !IsLoaded || ActualWidth < 1 || ActualHeight < 1) return;
         if (_initialized)
         {
-            QueuePush();
+            if (_ready) QueuePush();
             return;
         }
+        _ = InitializePreviewAsync();
+    }
 
+    private async Task InitializePreviewAsync()
+    {
         _initialized = true;
+        App.Trace("[SkinViewer3D] Visible skin view; initializing WebView2");
         try
         {
+            // Same realization order as the working onboarding WebView:
+            // keep the control in layout while its background initialization runs.
+            Web.Opacity = 0;
+            Web.Visibility = Visibility.Visible;
             var env = await SkinRenderView.PrewarmAsync();
             if (env is not null) await Web.EnsureCoreWebView2Async(env);
             else await Web.EnsureCoreWebView2Async();
+            App.Trace("[SkinViewer3D] EnsureCoreWebView2Async returned; checking core");
+
+            // EnsureCoreWebView2Async can complete before the property appears;
+            // onboarding already guards this exact null-reference path.
+            var core = Web.CoreWebView2;
+            for (var attempt = 0; core is null && attempt < 50; attempt++)
+            {
+                await Task.Delay(100);
+                core = Web.CoreWebView2;
+            }
+            if (core is null)
+            {
+                Fail("WebView2 初始化返回后 5 秒内 CoreWebView2 仍未就绪");
+                return;
+            }
+            App.Trace("[SkinViewer3D] CoreWebView2 initialized");
 
             var folder = Path.Combine(AppContext.BaseDirectory, "Assets", "skinviewer");
             if (!File.Exists(Path.Combine(folder, "index.html")))
@@ -114,29 +147,32 @@ public sealed partial class SkinViewer3D : UserControl
                 return;
             }
 
-            Web.CoreWebView2.SetVirtualHostNameToFolderMapping(VirtualHost, folder, CoreWebView2HostResourceAccessKind.Allow);
-            Web.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
-            Web.CoreWebView2.Settings.AreDevToolsEnabled = false;
-            Web.CoreWebView2.Settings.IsZoomControlEnabled = false;
-            Web.CoreWebView2.Settings.IsStatusBarEnabled = false;
-            Web.CoreWebView2.WebMessageReceived += OnWebMessage;
-            Web.CoreWebView2.NavigationCompleted += (_, args) =>
+            core.SetVirtualHostNameToFolderMapping(VirtualHost, folder, CoreWebView2HostResourceAccessKind.Allow);
+            var settings = core.Settings;
+            if (settings is null)
             {
-                if (!args.IsSuccess) Fail($"WebView2 导航失败：{args.WebErrorStatus}");
-            };
-            Web.CoreWebView2.ProcessFailed += (_, args) => Fail($"WebView2 进程失败：{args.ProcessFailedKind}");
+                Fail("CoreWebView2 已就绪但无法取得 Settings");
+                return;
+            }
+            settings.AreDefaultContextMenusEnabled = false;
+            settings.AreDevToolsEnabled = false;
+            settings.IsZoomControlEnabled = false;
+            settings.IsStatusBarEnabled = false;
+            core.WebMessageReceived += OnWebMessage;
             try { Web.DefaultBackgroundColor = StageBackdropColor(); } catch { /* 旧运行时忽略 */ }
             try { Root.ActualThemeChanged += (_, _) => { try { Web.DefaultBackgroundColor = StageBackdropColor(); } catch { /* ignore */ } }; } catch { /* ignore */ }
 
             Web.Source = PageUri;
             Web.Visibility = Visibility.Visible;
+            Web.Opacity = 1;
+            App.Trace("[SkinViewer3D] Local renderer navigation started");
 
             // 8 秒没收到 ready 才显示错误：首次冷启动 + 1.1MB 脚本，慢盘/杀软扫描时 3 秒不够
             _ = WatchdogAsync();
         }
         catch (Exception ex)
         {
-            Fail(ex.Message);
+            Fail($"{ex.GetType().Name}: {ex.Message}");
         }
     }
 
@@ -187,68 +223,70 @@ public sealed partial class SkinViewer3D : UserControl
         if (_failed) return;
         try
         {
-            using var json = JsonDocument.Parse(e.TryGetWebMessageAsString());
-            var root = json.RootElement;
+            using var doc = JsonDocument.Parse(e.TryGetWebMessageAsString());
+            var root = doc.RootElement;
             if (!root.TryGetProperty("type", out var type)) return;
-            var matchesRequest = root.TryGetProperty("id", out var id) && id.TryGetInt32(out var request)
+            var matches = root.TryGetProperty("id", out var id) && id.TryGetInt32(out var request)
                 && request == _requestId;
             switch (type.GetString())
             {
                 case "ready":
                     if (_ready) return;
                     _ready = true;
+                    App.Trace("[SkinViewer3D] Renderer initialized; waiting for actual skin");
                     QueuePush();
                     break;
                 case "skin-applied":
-                    if (matchesRequest) _skinAck?.TrySetResult(true); // renderer initialized != skin actually rendered
+                    if (matches) _skinAck?.TrySetResult(true);
                     break;
                 case "error":
-                    var reason = root.TryGetProperty("message", out var value)
-                        ? value.GetString() ?? "skinview3d 错误" : "skinview3d 错误";
+                    var reason = root.TryGetProperty("message", out var message)
+                        ? message.GetString() ?? "skinview3d 错误" : "skinview3d 错误";
                     reason = reason.Length > 240 ? reason[..240] : reason;
                     if (!_ready || !root.TryGetProperty("id", out _)) Fail(reason);
-                    else if (matchesRequest) _skinAck?.TrySetException(new InvalidOperationException(reason));
+                    else if (matches) _skinAck?.TrySetException(new InvalidOperationException(reason));
                     break;
             }
         }
-        catch { /* malformed renderer message */ }
+        catch { /* ignore malformed renderer messages */ }
     }
 
     private void QueuePush()
     {
-        if (!IsLoaded) return;
-        if (_failed) { _ = ShowFallbackAsync(); return; }
-        if (!_ready) return;
+        if (!_ready || _failed) return;
         if (_pushing) { _pushAgain = true; return; }
         _ = PushAsync();
     }
 
     private async Task PushAsync()
     {
-        if (_pushing || !_ready || _failed) return;
-        _pushing = true;
-        _skinApplied = false;
-        AutomationProperties.SetName(this, "皮肤预览");
-        AutomationProperties.SetItemStatus(this, "正在准备 3D 预览");
+        if (_pushing) return;
         var path = SkinPath;
+        _skinApplied = false;
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        {
+            LoadingRing.IsActive = false;
+            LoadingRing.Visibility = Visibility.Collapsed;
+            ErrorText.Text = "暂无可用的本地皮肤";
+            ErrorText.VerticalAlignment = VerticalAlignment.Center;
+            ErrorText.Visibility = Visibility.Visible;
+            Web.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        _pushing = true;
         try
         {
-            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
-            {
-                await ShowFallbackAsync(rendererUnavailable: false);
-                return;
-            }
+            ErrorText.Visibility = Visibility.Collapsed;
+            LoadingRing.IsActive = true;
+            LoadingRing.Visibility = Visibility.Visible;
+            Web.Visibility = Visibility.Visible;
 
-            // A downloaded skin may be replaced at the same path. Always read the current bytes.
-            var bytes = await ReadLocalSkinAsync(path);
+            // The downloaded file can change while its path stays the same.
+            var bytes = await File.ReadAllBytesAsync(path);
             var skin = "data:image/png;base64," + Convert.ToBase64String(bytes);
             var cape = await ResolveCapeAsync();
             if (_failed || _pushAgain) return;
-            Web.Visibility = Visibility.Visible;
-            FallbackHost.Visibility = Visibility.Collapsed;
-            ++_fallbackGeneration;
-            LoadingRing.Visibility = Visibility.Visible;
-            LoadingRing.IsActive = true;
             var request = ++_requestId;
             var script = new StringBuilder()
                 .Append("window.setSkin('").Append(skin).Append('\'')
@@ -258,26 +296,27 @@ public sealed partial class SkinViewer3D : UserControl
                 .Append(", ").Append(request)
                 .Append(");")
                 .ToString();
+
             var ack = _skinAck = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            await Web.CoreWebView2.ExecuteScriptAsync(script);
+            var core = Web.CoreWebView2 ?? throw new InvalidOperationException("CoreWebView2 已不可用");
+            await core.ExecuteScriptAsync(script);
             await ack.Task.WaitAsync(TimeSpan.FromSeconds(10));
             if (!_failed && !_pushAgain)
             {
                 _skinApplied = true;
-                AutomationProperties.SetName(this, "3D 预览已就绪");
-                AutomationProperties.SetItemStatus(this, "3D 预览已就绪");
                 LoadingRing.IsActive = false;
                 LoadingRing.Visibility = Visibility.Collapsed;
+                // Keep only the existing, proven XAML controls. Do not change
+                // UserControl automation metadata or allocate a native fallback bitmap here.
+                ErrorText.Text = "3D 预览已就绪";
+                ErrorText.VerticalAlignment = VerticalAlignment.Bottom;
+                ErrorText.Visibility = Visibility.Visible;
                 App.Trace("[SkinViewer3D] 实际皮肤 3D 渲染完成");
             }
         }
         catch (Exception ex)
         {
-            if (!_failed && !_pushAgain)
-            {
-                App.Trace($"[SkinViewer3D] 皮肤未完成 3D 渲染：{ex.Message}");
-                await ShowFallbackAsync();
-            }
+            if (!_failed && !_pushAgain) Fail($"皮肤未完成 3D 渲染：{ex.Message}");
         }
         finally
         {
@@ -287,71 +326,6 @@ public sealed partial class SkinViewer3D : UserControl
             {
                 _pushAgain = false;
                 QueuePush();
-            }
-        }
-    }
-
-    private static async Task<byte[]> ReadLocalSkinAsync(string path)
-    {
-        var file = new FileInfo(path);
-        if (!file.Exists || file.Length is <= 0 or > 2 * 1024 * 1024)
-            throw new InvalidDataException("本地皮肤 PNG 缺失或大小不合适。");
-        return await File.ReadAllBytesAsync(path);
-    }
-
-    private async Task ShowFallbackAsync(bool rendererUnavailable = true)
-    {
-        var generation = ++_fallbackGeneration;
-        _skinApplied = false;
-        Web.Visibility = Visibility.Collapsed;
-        LoadingRing.IsActive = false;
-        LoadingRing.Visibility = Visibility.Collapsed;
-        FallbackHost.Visibility = Visibility.Visible;
-        FallbackImage.Visibility = Visibility.Collapsed;
-        FallbackImage.Source = null;
-        ErrorText.Text = rendererUnavailable ? "3D 预览暂不可用" : "暂无可用的本地皮肤";
-        AutomationProperties.SetName(this, "皮肤预览");
-        AutomationProperties.SetItemStatus(this, "正在准备本地预览");
-        var path = SkinPath;
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            AutomationProperties.SetItemStatus(this, "暂无可用的本地皮肤");
-            return;
-        }
-        try
-        {
-            var bytes = await ReadLocalSkinAsync(path);
-            using var stream = new InMemoryRandomAccessStream();
-            var write = stream.AsStreamForWrite();
-            await write.WriteAsync(bytes);
-            await write.FlushAsync();
-            stream.Seek(0);
-            var decoder = await BitmapDecoder.CreateAsync(BitmapDecoder.PngDecoderId, stream);
-            if (decoder.PixelWidth != 64 || decoder.PixelHeight is not (32 or 64)) return;
-            var data = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight,
-                new BitmapTransform(), ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage);
-            const int scale = 10;
-            var pixels = SkinFrontPixels.Compose(data.DetachPixelData(), (int)decoder.PixelWidth,
-                (int)decoder.PixelHeight, Slim, scale);
-            if (pixels is null) return;
-            using var bitmap = SoftwareBitmap.CreateCopyFromBuffer(pixels.AsBuffer(), BitmapPixelFormat.Bgra8,
-                SkinFrontPixels.Width * scale, SkinFrontPixels.Height * scale, BitmapAlphaMode.Premultiplied);
-            var image = new SoftwareBitmapSource();
-            await image.SetBitmapAsync(bitmap);
-            if (generation != _fallbackGeneration || !IsLoaded || _skinApplied) return;
-            FallbackImage.Source = image;
-            FallbackImage.Visibility = Visibility.Visible;
-            ErrorText.Text = "3D 预览暂不可用 · 当前为皮肤正面预览（2D）";
-            AutomationProperties.SetItemStatus(this, "本地皮肤正面预览（2D）");
-            App.Trace("[SkinViewer3D] 已显示实际本地皮肤 2D 正面预览");
-        }
-        catch { /* No valid local asset: retain the explicit message, not an invented skin. */ }
-        finally
-        {
-            if (generation == _fallbackGeneration && IsLoaded && FallbackImage.Source is null)
-            {
-                ErrorText.Text = rendererUnavailable ? "3D 预览暂不可用 · 无可用的本地皮肤" : "暂无可用的本地皮肤";
-                AutomationProperties.SetItemStatus(this, "暂无可用的本地皮肤");
             }
         }
     }
@@ -385,9 +359,9 @@ public sealed partial class SkinViewer3D : UserControl
 
     private void ApplyYaw()
     {
-        if (_ready && !_failed)
+        if (_ready && !_failed && Web.CoreWebView2 is { } core)
         {
-            _ = Web.CoreWebView2.ExecuteScriptAsync(
+            _ = core.ExecuteScriptAsync(
                 $"window.setYaw({Yaw.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)});");
         }
     }
@@ -397,10 +371,16 @@ public sealed partial class SkinViewer3D : UserControl
         if (_failed) return;
         _failed = true;
         _ready = false;
+        _skinApplied = false;
+        _skinAck?.TrySetException(new InvalidOperationException(reason));
         System.Diagnostics.Debug.WriteLine($"[SkinViewer3D] 3D 预览不可用：{reason}");
         try { App.Trace($"[SkinViewer3D] 3D 预览不可用：{reason}"); } catch { /* ignore */ }
 
-        _skinAck?.TrySetException(new InvalidOperationException(reason));
-        _ = ShowFallbackAsync();
+        try { Web.Visibility = Visibility.Collapsed; } catch { /* ignore */ }
+        LoadingRing.IsActive = false;
+        LoadingRing.Visibility = Visibility.Collapsed;
+        ErrorText.Text = "3D 预览加载失败";
+        ErrorText.VerticalAlignment = VerticalAlignment.Center;
+        ErrorText.Visibility = Visibility.Visible;
     }
 }

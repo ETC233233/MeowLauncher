@@ -24,6 +24,7 @@ public sealed partial class InstancePage : Page, IPageSearchFilter
     public InstancePage()
     {
         InitializeComponent();
+        DoctorButton.Visibility = BuildInfo.DoctorPreviewEnabled ? Visibility.Visible : Visibility.Collapsed;
         InnerFrame.Navigated += (_, _) =>
         {
             if (InnerFrame.Content is AssetsPage assets)
@@ -146,7 +147,7 @@ public sealed partial class InstancePage : Page, IPageSearchFilter
                 || string.IsNullOrWhiteSpace(current.Id)) return;
             var root = string.IsNullOrWhiteSpace(current.Root) ? snapshot.GameDir : current.Root;
             if (!Path.IsPathFullyQualified(root)) return;
-            DoctorButton.IsEnabled = true;
+            DoctorButton.IsEnabled = BuildInfo.DoctorPreviewEnabled;
             var result = await App.Backend.GetPacksAsync(current.Id, root);
             if (request != _countRequest || result is not { Ok: true } || string.IsNullOrWhiteSpace(result.Dir)) return;
             var savesDir = !string.IsNullOrWhiteSpace(result.SavesDir) ? result.SavesDir : Path.Combine(result.Dir, "saves");
@@ -183,6 +184,7 @@ public sealed partial class InstancePage : Page, IPageSearchFilter
     }
     private async void Doctor_Click(object sender, RoutedEventArgs e)
     {
+        if (!BuildInfo.DoctorPreviewEnabled) return;
         var current = App.MainWindow?.Snapshot?.Current;
         if (current is null || string.IsNullOrWhiteSpace(current.Id))
         {

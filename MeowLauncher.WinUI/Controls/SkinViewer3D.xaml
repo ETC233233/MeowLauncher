@@ -4,10 +4,9 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-    mc:Ignorable="d" AutomationProperties.AutomationId="SkinPreview3D"
-    AutomationProperties.Name="皮肤预览" AutomationProperties.ItemStatus="正在准备 3D 预览">
+    mc:Ignorable="d">
 
-    <!-- 实际 3D 渲染不可用时，仅用有效的本地 PNG 提供明确标记的正面 2D 预览。 -->
+    <!-- 开源 skinview3d（WebView2 内嵌）渲染 3D 皮肤；没有可用渲染器时只显示提示 -->
     <Grid x:Name="Root" Background="Transparent">
         <WebView2 x:Name="Web"
                   HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
@@ -18,14 +17,11 @@
                       HorizontalAlignment="Center" VerticalAlignment="Center"
                       AutomationProperties.Name="正在准备 3D 皮肤预览" />
 
-        <StackPanel x:Name="FallbackHost" HorizontalAlignment="Center" VerticalAlignment="Center"
-                    Spacing="12" Visibility="Collapsed">
-            <Image x:Name="FallbackImage" Width="160" Height="320" Stretch="Uniform"
-                   AutomationProperties.Name="本地皮肤正面预览（2D）" Visibility="Collapsed" />
-            <TextBlock x:Name="ErrorText" Text="3D 预览暂不可用"
-                       TextWrapping="Wrap" TextAlignment="Center" MaxWidth="280"
-                       FontSize="{StaticResource FontSizeCaption}"
-                       Foreground="{ThemeResource AppText3Brush}" />
-        </StackPanel>
+        <TextBlock x:Name="ErrorText"
+                   Text="3D 预览加载失败"
+                   FontSize="{StaticResource FontSizeCaption}"
+                   Foreground="{ThemeResource AppText3Brush}"
+                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                   Visibility="Collapsed" />
     </Grid>
 </UserControl>

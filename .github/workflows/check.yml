@@ -81,6 +81,13 @@ jobs:
         name: Check actual skin bridge message contract
         run: node tools/test_skin_bridge.js
       - if: ${{ !cancelled() }}
+        name: Check Meow Doctor Review-only release gate
+        run: |
+          foreach ($channel in @("Review","Beta","Release","Unknown")) {
+            dotnet run --project tools/doctor-release-gate-test "-p:TestChannel=$channel"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - if: ${{ !cancelled() }}
         name: Check portable updates
         run: dotnet run --project tools/update-test
 

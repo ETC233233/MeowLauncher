@@ -17,7 +17,7 @@ def stage(folder, destination, commit, prefix):
     if report.get("diagnostic_only") or report.get("layout") not in (None,"publish"):
         raise ValueError("Diagnostic package layout is not application acceptance; do not stage for publication")
     allowed = {r[1] for r in routes}
-    captured = [r for r in report["routes"] if r["status"] == "captured"]
+    captured = [r for r in report["routes"] if r["status"] == "captured" and not r.get("review_only_feature")]
     if not captured:
         raise ValueError("No captured routes; do not make a gallery")
     entries = []

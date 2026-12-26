@@ -50,7 +50,7 @@ public class TaskEntry : INotifyPropertyChanged
 
     // Keep the original launch target even if the user switches instances before opening diagnostics.
     internal (string Version, string Root, DateTimeOffset Started)? LaunchTarget { get; set; }
-    public Visibility DoctorVisibility => LaunchTarget.HasValue ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility DoctorVisibility => BuildInfo.DoctorPreviewEnabled && LaunchTarget.HasValue ? Visibility.Visible : Visibility.Collapsed;
 
     internal InstallRetrySlot? InstallRetry { get; set; }
     public Visibility InstallRetryVisibility => InstallRetry?.Available(Status) == true

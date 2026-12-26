@@ -37,7 +37,7 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <Button x:Name="DoctorButton" Grid.Column="1" Content="Meow Doctor" Height="32" IsEnabled="False"
+            <Button x:Name="DoctorButton" Grid.Column="1" Content="Meow Doctor" Height="32" IsEnabled="False" Visibility="Collapsed"
                     Style="{StaticResource PillButtonStyle}" Click="Doctor_Click"
                     AutomationProperties.Name="Meow Doctor 诊断当前实例"
                     ToolTipService.ToolTip="检查本地游戏日志和 Mod 依赖" />

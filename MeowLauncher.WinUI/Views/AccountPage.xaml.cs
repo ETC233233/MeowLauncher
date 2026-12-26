@@ -1467,7 +1467,13 @@ public sealed partial class AccountPage : Page
         HeaderBackButton.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         CrumbRoot.FontWeight = show ? Microsoft.UI.Text.FontWeights.Normal : Microsoft.UI.Text.FontWeights.SemiBold;
         CrumbRoot.Opacity = show ? 0.72 : 1;
-        if (show) Motion.Settle(SkinView);
+        if (show)
+        {
+            App.Trace("[SkinViewer3D] Showing skin view");
+            Motion.Settle(SkinView);
+            App.Trace("[SkinViewer3D] Skin view motion started");
+            SkinPreviewFigure.StartPreview();
+        }
         else Motion.Settle(RootView);
     }
 
