@@ -89,6 +89,21 @@ class LaunchCache(unittest.TestCase):
         self.assertEqual(self.scan.call_count, 2)
         self.launcher.return_value.start.assert_called_once()
 
+    def test_manual_check_is_read_only_and_repair_verifies_again(self):
+        path = self.fixture(corrupt=True)
+        report = sidecar.verify_version("test")
+        self.assertTrue(report["ok"])
+        self.assertFalse(report["clean"])
+        self.assertEqual(report["missingAssets"], 1)
+        self.assertEqual(report["samples"], [{"kind": "asset", "name": "a"}])
+        self.assertEqual(path.read_bytes(), b"wrong")
+        self.download.assert_not_called()
+        self.assertFalse(sidecar.repair_version("test")["ok"])
+        self.download.side_effect = lambda url, dest, **kw: dest.write_bytes(b"asset")
+        self.assertTrue(sidecar.repair_version("test")["ok"])
+        self.assertTrue(sidecar.verify_version("test")["clean"])
+        self.launcher.assert_not_called()
+
     def test_failed_repair_stops_launch(self):
         self.fixture(corrupt=True)
         self.assertFalse(sidecar.launch_version("test", auto_repair=True)["ok"])

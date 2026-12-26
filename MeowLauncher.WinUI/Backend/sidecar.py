@@ -3611,7 +3611,7 @@ def verify_version(vid: str) -> dict:
             bits.append(f"{summary['libraries']} 个库")
         if summary["assets"]:
             bits.append(f"{summary['assets']} 个资源")
-        message = "缺少 " + "、".join(bits) + "。"
+        message = "以下文件缺失或损坏：" + "、".join(bits) + "。"
     return {"ok": True, "version": vid, "clean": clean, "message": message,
             "missing": summary["total"], "missingLibraries": summary["libraries"],
             "missingAssets": summary["assets"], "missingClient": summary["client"],

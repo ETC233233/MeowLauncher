@@ -1629,11 +1629,12 @@ public sealed partial class BackendClient
     }
 
     /// <summary>启动前检查：客户端 jar、库、资源是否齐。</summary>
-    public async Task<VerifyResult> VerifyVersionAsync(string versionId, string root = "", string? taskId = null)
+    public async Task<VerifyResult> VerifyVersionAsync(string versionId, string root = "", string? taskId = null,
+        CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(versionId))
             return new VerifyResult(false, "没有指定实例。", true, 0, 0, 0, 0, null);
-        var result = await RunAsync($"--verify-version \"{versionId}\"", TimeSpan.FromMinutes(3), gameDir: root, taskId: taskId);
+        var result = await RunAsync($"--verify-version \"{versionId}\"", TimeSpan.FromMinutes(3), gameDir: root, taskId: taskId, cancellationToken: cancellationToken);
         if (!result.Success)
             return new VerifyResult(false, result.Error, true, 0, 0, 0, 0, null);
         try

@@ -528,6 +528,27 @@
                                     </Grid>
                                 </Button>
                                 <Button Style="{StaticResource QuickRowButtonStyle}"
+                                        AutomationProperties.Name="校验实例文件"
+                                        Click="VerifyFiles_Click">
+                                    <Grid ColumnSpacing="10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <FontIcon Glyph="&#xE9D9;" FontSize="14"
+                                                  Foreground="{ThemeResource TintRecentBrush}"
+                                                  VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="1" Text="校验游戏文件"
+                                                   FontSize="{StaticResource FontSizeBody}"
+                                                   Foreground="{ThemeResource AppTextBrush}"
+                                                   VerticalAlignment="Center" />
+                                        <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="12"
+                                                  Foreground="{ThemeResource AppText3Brush}"
+                                                  VerticalAlignment="Center" />
+                                    </Grid>
+                                </Button>
+                                <Button Style="{StaticResource QuickRowButtonStyle}"
                                         AutomationProperties.Name="打开实例目录"
                                         Click="OpenFolder_Click">
                                     <Grid ColumnSpacing="10">

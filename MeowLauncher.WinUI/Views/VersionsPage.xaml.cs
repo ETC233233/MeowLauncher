@@ -1985,6 +1985,29 @@ public sealed partial class VersionsPage : Page, IPageSearchFilter
         return null;
     }
 
+    private async void VerifyFiles_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selected is not { } target || _launching) return;
+        if (string.IsNullOrWhiteSpace(target.Root))
+        {
+            ShowToast(InfoBarSeverity.Warning, "校验未开始", "找不到游戏目录，请刷新实例列表。");
+            return;
+        }
+        if (GameSessions.IsRunning(target.Id, target.Root))
+        {
+            ShowToast(InfoBarSeverity.Warning, "实例正在运行", "请结束游戏后再校验。");
+            return;
+        }
+        try
+        {
+            await VersionHealth.InspectAsync(target.Id, XamlRoot, target.Root);
+        }
+        catch (Exception ex)
+        {
+            ShowToast(InfoBarSeverity.Error, "操作未完成", Diagnostics.FriendlyMessage(ex));
+        }
+    }
+
     private void OpenLogs_Click(object sender, RoutedEventArgs e)
     {
         if (_selected is null)
