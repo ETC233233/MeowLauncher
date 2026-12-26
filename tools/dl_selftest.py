@@ -8,9 +8,9 @@
 """
 from __future__ import annotations
 
+import atexit
 import hashlib
 import os
-import socket
 import sys
 import tempfile
 import threading
@@ -115,8 +115,13 @@ srv.daemon_threads = True
 port = srv.server_address[1]
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 base = f"http://127.0.0.1:{port}"
-tmp = Path(tempfile.mkdtemp(prefix="dl-selftest-"))
-sha = lambda b: hashlib.sha256(b).hexdigest()
+# This suite exercises the direct connection pool against this server only.
+# Some Windows workers inherit a system HTTP proxy even for loopback addresses.
+bypass = patch.object(net.urllib.request, "proxy_bypass", lambda host: host == f"127.0.0.1:{port}")
+bypass.start()
+atexit.register(bypass.stop)
+workspace = tempfile.TemporaryDirectory(prefix="dl-selftest-")
+tmp = Path(workspace.name)
 
 # 1) 单线程连下 30 个小文件：应该复用同一条连接
 stats.update(conns=0, reqs=0)
@@ -163,6 +168,19 @@ try:
 except Exception:
     raised = True
 T("truncated response raises, no half file left", raised and not dest.exists() and not dest.with_name(dest.name + ".part").exists())
+
+# 摘要校验失败时，即使大小匹配也不能覆盖已有文件。
+dest = tmp / "hash.bin"
+dest.write_bytes(b"existing")
+try:
+    net._download(f"{base}/small/1", dest, sha256="0" * 64, size=len(SMALL[1]))
+    raised = False
+except RuntimeError:
+    raised = True
+T("bad SHA-256 preserves destination and clears partial file",
+  raised and dest.read_bytes() == b"existing" and not dest.with_name(dest.name + ".part").exists())
+net._download(f"{base}/small/1", dest, sha256=hashlib.sha256(SMALL[1]).hexdigest())
+T("valid SHA-256 replaces the old file", dest.read_bytes() == SMALL[1])
 
 # 7) 大文件按块下载，下载线程复用连接。
 stats.update(conns=0, reqs=0, ranges=0)
@@ -226,5 +244,7 @@ T("install_vanilla downloads 25 libraries in parallel, all intact", ok)
 T("library progress ends at total", any(p == ("libraries", 25, 25) for p in prog), str(prog[-3:]))
 
 srv.shutdown()
+srv.server_close()
+workspace.cleanup()
 print("ALL PASS" if failed == 0 else f"{failed} FAILED")
 sys.exit(0 if failed == 0 else 1)
