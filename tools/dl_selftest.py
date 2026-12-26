@@ -8,7 +8,6 @@
 """
 from __future__ import annotations
 
-import atexit
 import hashlib
 import os
 import sys
@@ -60,6 +59,13 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
         except ConnectionError:
             # 分段探测后，客户端可以主动关闭单连接响应。
+            pass
+
+    def handle(self):
+        try:
+            super().handle()
+        except ConnectionError:
+            # On Windows aborted range requests may also reset the next header read.
             pass
 
     def do_GET(self):
@@ -115,11 +121,9 @@ srv.daemon_threads = True
 port = srv.server_address[1]
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 base = f"http://127.0.0.1:{port}"
-# This suite exercises the direct connection pool against this server only.
-# Some Windows workers inherit a system HTTP proxy even for loopback addresses.
-bypass = patch.object(net.urllib.request, "proxy_bypass", lambda host: host == f"127.0.0.1:{port}")
-bypass.start()
-atexit.register(bypass.stop)
+# All test URLs belong to this loopback fixture. Exercise the direct connection
+# pool in this process and its dlworker subprocesses, even with a system proxy.
+os.environ["MEOW_PROXY_MODE"] = "direct"
 workspace = tempfile.TemporaryDirectory(prefix="dl-selftest-")
 tmp = Path(workspace.name)
 
