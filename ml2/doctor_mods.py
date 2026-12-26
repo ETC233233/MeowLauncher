@@ -113,6 +113,16 @@ def _manifest(z, loader):
         if tomllib is None:
             raise ValueError("TOML unavailable")
         m = _forge(tomllib.loads(raw), kind)
+        manifest = "META-INF/MANIFEST.MF"
+        if "${file.jarVersion}" in m.ids.values() and manifest in z.NameToInfo:
+            headers = _read(z, manifest).decode("utf-8", "replace").replace("\r\n", "\n")
+            for line in headers.split("\n\n", 1)[0].replace("\n ", "").splitlines():
+                key, _, value = line.partition(":")
+                if key.lower() == "implementation-version":
+                    for mod_id, version in m.ids.items():
+                        if version == "${file.jarVersion}":
+                            m.ids[mod_id] = value.strip()
+                    break
         jarjar = "META-INF/jarjar/metadata.json"
         if jarjar in z.NameToInfo:
             m.nested = [x["path"] for x in json.loads(_read(z, jarjar))["jars"]]
@@ -175,9 +185,13 @@ def _fabric_term(actual, term):
     if wildcard:
         prefix = tuple(map(int, wildcard[1].split(".")))
         return actual[:len(prefix)] == prefix
-    match = re.fullmatch(r"(>=|<=|>|<|=)?([\d.]+)", term)
+    match = re.fullmatch(r"(>=|<=|>|<|=)?([\d.]+)(-?)", term)
     if not match or (expected := _numeric(match[2])) is None:
         return None
+    # Fabric uses a trailing '-' as the earliest pre-release of this tuple.
+    # For example a stable 1.21.2 is already outside the bound <1.21.2-.
+    if match[3] and actual == expected:
+        return match[1] in (">", ">=")
     return {">=": actual >= expected, "<=": actual <= expected,
             ">": actual > expected, "<": actual < expected}.get(match[1], actual == expected)
 
@@ -186,6 +200,9 @@ def _matches(version, spec, forge):
     """True / False / unknown. Do not guess for snapshots or unsupported predicates."""
     if spec == "*":
         return True
+    if not forge:
+        # SemVer build identifiers (e.g. 0.116.19+1.21.1) do not affect precedence.
+        version = re.sub(r"\+[a-zA-Z0-9.-]+$", "", version)
     actual = _numeric(version)
     if actual is None:
         return None

@@ -143,9 +143,20 @@ class Doctor(unittest.TestCase):
         self.assertFalse(_matches("1.20", "(1.20,)", True))
         self.assertTrue(_matches("1.20", "(,1.20]", True))
         self.assertFalse(_matches("1.21", "[1.20,1.21)", True))
-        for v, spec, forge in [("1", "^1", False), ("1.0+dev", "2", False),
+        for v, spec, forge in [("1", "^1", False), ("1.0-dev", "2", False),
                                ("1", "2", True), ("1", "[1,2),[3,4)", True)]:
             self.assertIsNone(_matches(v, spec, forge))
+
+    def test_fabric_api_stable_game_bounds(self):
+        self.assertTrue(_matches("0.116.19+1.21.1", ">=0.116.19", False))
+        self.assertFalse(_matches("0.116.19+1.21.1", ">=0.117", False))
+        requirement = ">=1.21- <1.21.2-"
+        for actual, expected in (("1.20.6", False), ("1.21", True), ("1.21.1", True),
+                                 ("1.21.2", False), ("1.21.2-rc.1", None)):
+            with self.subTest(actual=actual):
+                self.assertIs(_matches(actual, requirement, False), expected)
+        self.assertTrue(_matches("1.21", ">1.21-", False))
+        self.assertFalse(_matches("1.21", "<=1.21-", False))
 
     def test_breaks_requires_a_positive_match(self):
         self.jar("main.jar", fabric("main", breaks={"a": ">=2", "b": "1.x", "c": "*", "d": "^1"},
@@ -196,6 +207,22 @@ mandatory=true
 versionRange="[48,)"
 """})
         self.assertEqual(self.codes(), ["version_mismatch"])
+
+    def test_forge_jar_version_substitution(self):
+        self.profile.write_text(json.dumps({"libraries": [{"name": "net.minecraftforge:forge:1.20.1-47.2.0"}]}))
+        toml = "META-INF/mods.toml"
+        self.jar("base.jar", {toml: '[[mods]]\nmodId="base"\nversion="${file.jarVersion}"',
+                              "META-INF/MANIFEST.MF": "Manifest-Version: 1.0\r\nImplementation-Version: 1.2.3\r\n"})
+        self.jar("addon.jar", {toml: """
+[[mods]]
+modId="addon"
+[[dependencies.addon]]
+modId="base"
+mandatory=true
+versionRange="[2,)"
+"""})
+        self.assertEqual(self.codes(), ["version_mismatch"])
+        self.assertIn("1.2.3", self.report()["findings"][0]["advice"])
 
     def test_neoforge_jarjar_and_required(self):
         self.profile.write_text(json.dumps({"libraries": [{"name": "net.neoforged:neoforge:21.1.1"}]}))
