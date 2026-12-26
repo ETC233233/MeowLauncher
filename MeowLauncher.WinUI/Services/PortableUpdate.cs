@@ -20,6 +20,10 @@ public static class PortableUpdate
     public const string UpdaterName = "MeowLauncher.Updater.exe";
     private static readonly string[] Required = ["MeowLauncher.WinUI.exe", "MeowLauncher.WinUI.dll",
         "MeowLauncher.WinUI.pri", "Backend/sidecar.py", UpdaterName, "MeowLauncher.Updater.dll"];
+    // New packages must include the external XAML bootstrap resources. Keep
+    // ReadList backwards-compatible with manifests from before this requirement.
+    private static readonly string[] RequiredXaml = ["App.xbf", "MainWindow.xbf",
+        "Themes/AppTheme.xbf", "Themes/WidgetTints.xbf"];
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
     public static bool SupportsInPlaceUpdate(string root)
@@ -66,8 +70,13 @@ public static class PortableUpdate
                 throw new InvalidDataException("不安全的更新文件名。");
         }
         // Packages own program assets only. Account/preferences/game data are never update targets.
-        if (parts.Length > 1 && parts[0] is not ("Assets" or "Backend" or "Licenses")) throw new InvalidDataException("更新包包含非程序目录。");
-        if (parts.Length == 1 && relative != ManifestName && relative != "version.json"
+        // Permit compiled XAML at its actual application-relative location, not entire new trees of arbitrary files.
+        var compiledXaml = (parts.Length == 1 && relative is ("App.xbf" or "MainWindow.xbf"))
+            || (parts.Length == 2 && parts[0] is ("Controls" or "Views" or "Themes")
+                && string.Equals(Path.GetExtension(relative), ".xbf", StringComparison.OrdinalIgnoreCase));
+        if (!compiledXaml && parts.Length > 1 && parts[0] is not ("Assets" or "Backend" or "Licenses"))
+            throw new InvalidDataException("更新包包含非程序目录。");
+        if (!compiledXaml && parts.Length == 1 && relative != ManifestName && relative != "version.json"
             && !relative.StartsWith("MeowLauncher.", StringComparison.OrdinalIgnoreCase)
             && Path.GetExtension(relative).ToLowerInvariant() is not (".dll" or ".exe" or ".pdb" or ".dat" or ".bin" or ".txt"))
             throw new InvalidDataException("更新包包含非程序文件。");
@@ -116,6 +125,8 @@ public static class PortableUpdate
         var list = ReadList(reader.ReadToEnd(), stage);
         if (list.Version != version) throw new InvalidDataException("更新包版本与签名清单不符。");
         var remaining = new HashSet<string>(list.Files, StringComparer.OrdinalIgnoreCase);
+        if (RequiredXaml.Any(x => !remaining.Contains(x)))
+            throw new InvalidDataException("更新包缺少必要的 WinUI 编译资源。");
         long expanded = 0;
         foreach (var entry in zip.Entries)
         {
@@ -123,6 +134,8 @@ public static class PortableUpdate
                 throw new InvalidDataException("更新包包含链接、重复或未声明的文件。");
             expanded = checked(expanded + entry.Length);
             if (expanded > 4L * 1024 * 1024 * 1024) throw new InvalidDataException("更新包解压体积过大。");
+            if (entry.FullName.EndsWith(".xbf", StringComparison.OrdinalIgnoreCase) && entry.Length == 0)
+                throw new InvalidDataException("更新包包含空的 WinUI 编译资源。");
             var dest = SafePath(stage, entry.FullName);
             Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
             entry.ExtractToFile(dest, overwrite: false);

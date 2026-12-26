@@ -33,7 +33,9 @@ async Task Reject(Func<Task> action, string name)
 var names = new[] { "MeowLauncher.WinUI.exe", "MeowLauncher.WinUI.dll", "MeowLauncher.WinUI.pri", "Backend/sidecar.py",
     "MeowLauncher.Updater.exe", "MeowLauncher.Updater.dll", PortableUpdate.ManifestName };
 var old = new PortableFileList("1.0.0", names.Concat(["MeowLauncher.obsolete.dll"]).ToArray());
-var next = new PortableFileList("1.0.1", names);
+var xbf = new[] { "App.xbf", "MainWindow.xbf", "Themes/AppTheme.xbf", "Themes/WidgetTints.xbf",
+    "Views/HomePage.xbf", "Controls/InstancePicker.xbf" };
+var next = new PortableFileList("1.0.1", names.Concat(xbf).ToArray());
 string NewTarget(string name)
 {
     var target = Path.Combine(root, name);
@@ -57,14 +59,15 @@ File.WriteAllText(Path.Combine(portableTarget, "unins001.dat"), "stray log");
 Check(PortableUpdate.SupportsInPlaceUpdate(portableTarget), "stray uninstall log does not disable portable updates");
 Check(!PortableUpdate.SupportsInPlaceUpdate(root), "directory without a portable manifest is not updatable");
 
-string Zip(string name, string? evil = null)
+string Zip(string name, string? evil = null, string? omit = null, string? empty = null)
 {
     var file = Path.Combine(root, name + ".zip");
     using var zip = ZipFile.Open(file, ZipArchiveMode.Create);
-    foreach (var path in next.Files)
+    var listing = next with { Files = next.Files.Where(path => path != omit).ToArray() };
+    foreach (var path in listing.Files)
     {
         using var writer = new StreamWriter(zip.CreateEntry(path).Open());
-        writer.Write(path == PortableUpdate.ManifestName ? JsonSerializer.Serialize(next) : "new");
+        writer.Write(path == PortableUpdate.ManifestName ? JsonSerializer.Serialize(listing) : path == empty ? "" : "new");
     }
     if (evil is not null) { using var writer = new StreamWriter(zip.CreateEntry(evil).Open()); writer.Write("evil"); }
     return file;
@@ -75,15 +78,20 @@ var package = new LauncherPackage("portable-v1", "win-x64", new FileInfo(archive
 await PortableUpdate.VerifyAsync(archive, package); Check(true, "exact size and SHA-256");
 await Reject(() => PortableUpdate.VerifyAsync(archive, package with { Sha256 = new string('0', 64) }), "corrupt hash rejected");
 await Reject(() => PortableUpdate.VerifyAsync(archive, package with { Size = 1 }), "truncated/oversized download rejected");
-foreach (var path in new[] { "../escape", "Assets/../escape", "Assets/a:stream", "Assets/CON.txt", ".minecraft/saves/x", "app.json" })
+foreach (var path in new[] { "../escape", "Assets/../escape", "Assets/a:stream", "Assets/CON.txt", ".minecraft/saves/x", "app.json", "Views/settings.json", "Themes/user.txt", "Controls/private.dll", "Unexpected.xbf" })
     await Reject(() => Task.Run(() => PortableUpdate.SafePath(root, path)), "unsafe path rejected " + path);
 await Reject(() => Task.Run(() => PortableUpdate.Extract(Zip("extra", "Assets/extra"), Path.Combine(root, "bad-extra"), "1.0.1")), "undeclared entry rejected");
 await Reject(() => Task.Run(() => PortableUpdate.Extract(archive, Path.Combine(root, "bad-version"), "1.0.2")), "wrong version rejected");
 await Reject(() => Task.Run(() => PortableUpdate.Extract(Zip("duplicate", "MEOWLAUNCHER.WINUI.EXE"), Path.Combine(root, "bad-dupe"), "1.0.1")), "case-colliding duplicate rejected");
+await Reject(() => Task.Run(() => PortableUpdate.Extract(Zip("missing-xbf", omit: "Themes/AppTheme.xbf"),
+    Path.Combine(root, "bad-missing-xbf"), "1.0.1")), "new package missing startup XBF rejected");
+await Reject(() => Task.Run(() => PortableUpdate.Extract(Zip("empty-xbf", empty: "App.xbf"),
+    Path.Combine(root, "bad-empty-xbf"), "1.0.1")), "empty compiled XAML rejected");
 var stage = Path.Combine(root, "expanded"); PortableUpdate.Extract(archive, stage, "1.0.1");
 var target = NewTarget("success");
 await PortableUpdate.ApplyAsync(target, stage, Path.Combine(root, "backup-success"), next, () => Task.FromResult(true));
 Check(File.ReadAllText(Path.Combine(target, names[0])) == "new", "successful replacement");
+Check(xbf.All(name => File.ReadAllText(PortableUpdate.SafePath(target, name)) == "new"), "compiled application XAML installed in matching directories");
 Check(!File.Exists(Path.Combine(target, "MeowLauncher.obsolete.dll")), "obsolete owned file archived");
 Check(File.ReadAllText(Path.Combine(target, "app.json")) == "account/preferences" && File.ReadAllText(Path.Combine(target, ".minecraft/saves/keep")) == "save", "preferences and game data preserved");
 foreach (var fail in new[] { "replace", "health" })
@@ -92,6 +100,7 @@ foreach (var fail in new[] { "replace", "health" })
     await Reject(() => PortableUpdate.ApplyAsync(dst, stage, Path.Combine(root, "backup-" + fail), next,
         () => Task.FromResult(false), fail == "replace" ? n => { if (n == 2) throw new IOException("injected write failure"); } : null), fail + " failure reported");
     Check(File.ReadAllText(Path.Combine(dst, names[0])) == "old" && File.Exists(Path.Combine(dst, "MeowLauncher.obsolete.dll")), fail + " restores old program");
+    Check(xbf.All(name => !File.Exists(PortableUpdate.SafePath(dst, name))), fail + " removes new owned XBFs during rollback");
 }
 // An old backup may be the only recovery copy. Never reuse it or rewrite its journal.
 var collision = NewTarget("collision");

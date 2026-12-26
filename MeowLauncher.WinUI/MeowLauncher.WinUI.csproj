@@ -84,9 +84,19 @@
     <Content Include="Licenses\**\*" Link="Licenses\%(Filename)%(Extension)"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></Content>
   </ItemGroup>
 
-  <!-- 发布时 MeowLauncher.WinUI.pri 不会被自动带上，缺了启动即崩；发布后从构建输出补拷。 -->
-  <Target Name="CopyAppPriToPublish" AfterTargets="Publish">
-    <Copy SourceFiles="$(TargetDir)MeowLauncher.WinUI.pri" DestinationFolder="$(PublishDir)" Condition="Exists('$(TargetDir)MeowLauncher.WinUI.pri')" />
+  <!-- Unpackaged WinUI PRI can index external XBF files (Candidate type="Path").
+       dotnet publish omits these files even though the build directory runs.
+       Copy this build's exact application resource graph, keeping relative paths.
+       Never publish a launcher that has a PRI but cannot load its XAML. -->
+  <Target Name="CopyAppXamlResourcesToPublish" AfterTargets="Publish">
+    <ItemGroup>
+      <_MeowXamlSource Include="App.xaml;MainWindow.xaml;Controls/**/*.xaml;Views/**/*.xaml;Themes/**/*.xaml" />
+      <_MeowXamlResource Include="@(_MeowXamlSource->'%(RelativeDir)%(Filename).xbf');MeowLauncher.WinUI.pri" />
+    </ItemGroup>
+    <Error Condition="!Exists('$(TargetDir)%(_MeowXamlResource.Identity)')"
+           Text="WinUI publish is missing compiled resource: %(_MeowXamlResource.Identity)" />
+    <Copy SourceFiles="@(_MeowXamlResource->'$(TargetDir)%(Identity)')"
+          DestinationFiles="@(_MeowXamlResource->'$(PublishDir)%(Identity)')" />
   </Target>
 
   <Target Name="CopyPortableUpdater" AfterTargets="Build">

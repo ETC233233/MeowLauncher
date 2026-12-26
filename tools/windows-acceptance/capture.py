@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 
 from routes import gates, routes, scope
 from startup_diagnostics import snapshot
+from local_fixture import seed
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -123,7 +124,7 @@ class Desktop:
         if self.wg.GetForegroundWindow() != self.h:
             raise Blocked("Launcher is not foreground; no input or pixels taken")
 
-    def find(self, selectors, seconds=10):
+    def find(self, selectors, seconds=10, parent=None):
         from pywinauto.findwindows import find_elements
         deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
@@ -140,7 +141,7 @@ class Desktop:
                 else:
                     opts["title"] = query
                 from pywinauto.controls.uiawrapper import UIAWrapper
-                for info in find_elements(backend="uia", parent=self.root.element_info, top_level_only=False, **opts):
+                for info in find_elements(backend="uia", parent=(parent or self.root).element_info, top_level_only=False, **opts):
                     el = UIAWrapper(info)
                     if not el.is_visible() or not el.rectangle().width() or not el.rectangle().height():
                         continue
@@ -153,13 +154,49 @@ class Desktop:
             time.sleep(.25)
         raise NoControl("Expected visible control not found: " + selectors)
 
+    def mouse_element(self,el,query):
+        if not el.is_enabled():
+            raise Blocked("Disabled control: " + query)
+        r=el.rectangle()
+        x,y=(r.left+r.right)//2,(r.top+r.bottom)//2
+        if ancestor(self.wg.WindowFromPoint((x,y))) != self.h:
+            raise Blocked("Click target is outside launcher's unobscured window: "+query)
+        from pywinauto import mouse
+        mouse.click(coords=(x,y))
+        time.sleep(.38)
+
     def click(self, query):
         self.foreground()
+        if query.startswith("FIRST_LIST:"):
+            scope=self.find("#"+query.split(":",1)[1],35)
+            from pywinauto.findwindows import find_elements
+            from pywinauto.controls.uiawrapper import UIAWrapper
+            rows=[UIAWrapper(x) for x in find_elements(parent=scope.element_info,backend="uia",
+                                                      top_level_only=False,control_type="ListItem")]
+            for el in rows:
+                if el.is_visible() and el.rectangle().width()>0 and el.rectangle().height()>0:
+                    self.mouse_element(el,query)
+                    return
+            raise NoControl("No visible result in "+query)
+        if query.startswith("TYPE_IN:"):
+            _,id_,value=query.split(":",2)
+            scope=self.find("#"+id_)
+            from pywinauto.findwindows import find_elements
+            from pywinauto.controls.uiawrapper import UIAWrapper
+            for item in find_elements(parent=scope.element_info,backend="uia",top_level_only=False,control_type="Edit"):
+                el=UIAWrapper(item)
+                if el.is_visible() and el.is_enabled():
+                    self.mouse_element(el,query)
+                    from pywinauto.keyboard import send_keys
+                    self.foreground()
+                    send_keys("^a"+value+"{ENTER}",with_spaces=True)
+                    time.sleep(.5)
+                    return
+            raise NoControl("No visible native page query edit: "+id_)
         if query == "TYPE_OFFLINE_NAME":
             from pywinauto.keyboard import send_keys
-            # Only type the literal test name in the local offline account dialog.
             self.find("购买 Minecraft")
-            el = self.find("@Edit:请输入玩家名|@Edit:")
+            el=self.find("@Edit:请输入玩家名|@Edit:")
             el.set_focus()
             self.foreground()
             send_keys("MeowGuest")
@@ -169,16 +206,12 @@ class Desktop:
             send_keys("{ESC}")
             time.sleep(.35)
             return
-        el = self.find(query)
-        if not el.is_enabled():
-            raise Blocked("Disabled control: " + query)
-        r = el.rectangle()
-        x, y = (r.left + r.right) // 2, (r.top + r.bottom) // 2
-        if ancestor(self.wg.WindowFromPoint((x, y))) != self.h:
-            raise Blocked("Click target is outside launcher's unobscured window: " + query)
-        from pywinauto import mouse
-        mouse.click(coords=(x, y))
-        time.sleep(.38)
+        if query.startswith("?"):
+            try: el=self.find(query[1:],2)
+            except NoControl: return
+        else:
+            el=self.find(query,20)
+        self.mouse_element(el,query)
 
     def window_pixels(self):
         from PIL import Image
@@ -232,23 +265,44 @@ class Desktop:
             wg.ReleaseDC(self.h, rawdc)
         yield img, "PrintWindow-client"
 
-    def capture(self, target):
+    def capture(self,target):
         from PIL import ImageStat
-        self.foreground()
-        for img, provider in self.window_pixels():
-            width, height = img.size
-            body = img.crop((width//4, height//6, width*9//10, height*9//10)).resize((160, 100))
-            if max(ImageStat.Stat(body).stddev) >= 5 and len(body.getcolors(16000) or []) >= 32:
-                break
-        else:
-            raise Blocked("Launcher content appears blank/flat or composited pixels are unavailable")
-        self.foreground()
-        sig = hashlib.sha256(img.tobytes()).hexdigest()
-        if sig == self.previous:
-            raise Blocked("Content identical to preceding evidence; not a new screenshot")
-        self.previous = sig
-        img.save(target, format="PNG")
-        return dict(image=target.name, sha256=sha(target), width=width, height=height, provider=provider)
+        deadline=time.monotonic()+14
+        while time.monotonic()<deadline:
+            self.foreground()
+            try:
+                for img,provider in self.window_pixels():
+                    width,height=img.size
+                    body=img.crop((width//4,height//6,width*9//10,height*9//10)).resize((160,100))
+                    if max(ImageStat.Stat(body).stddev)<5 or len(body.getcolors(16000) or [])<32:
+                        continue
+                    sig=hashlib.sha256(img.tobytes()).hexdigest()
+                    if sig==self.previous:
+                        # Never substitute a different provider just to disguise a repeated frame.
+                        break
+                    self.foreground()
+                    img.save(target,format="PNG")
+                    self.previous=sig
+                    return dict(image=target.name,sha256=sha(target),width=width,height=height,provider=provider)
+            except Blocked:
+                # A transient compositor/PrintWindow failure is not a pass.
+                # Recheck foreground on the next real capture attempt.
+                pass
+            time.sleep(.65)
+        raise Blocked("No distinct nonblank app client frame after render wait")
+
+
+def wait_onboarding():
+    # MainWindow's normal OOBE finish overlays an animated 1.9s sketch, with a
+    # final 520ms crossfade. Underlying UIA controls can be visible before then.
+    trace=Path(os.environ["LOCALAPPDATA"])/"MeowLauncher.WinUI"/"trace.log"
+    deadline=time.monotonic()+45
+    while time.monotonic()<deadline:
+        if trace.is_file() and "Onboarding: finished" in trace.read_text(encoding="utf8",errors="replace")[-100000:]:
+            time.sleep(.7)
+            return
+        time.sleep(.3)
+    raise Blocked("Normal onboarding finish marker not reached")
 
 
 def main():
@@ -261,7 +315,9 @@ def main():
     rows = [dict(id=slug, phase=phase, status="not-run") for phase, slug, *_ in routes]
     report = dict(commit=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
                   run_id=os.getenv("GITHUB_RUN_ID"), run_attempt=os.getenv("GITHUB_RUN_ATTEMPT"),
-                  status="running", layout=os.getenv("CANDIDATE_LAYOUT","publish"), profile="fresh; Debug offline; no signed-in accounts or installed game",
+                  status="running", layout=os.getenv("CANDIDATE_LAYOUT","publish"),
+                  network="public-catalog read-only" if os.getenv("CANDIDATE_PUBLIC_CATALOG")=="1" else "offline",
+                  profile="fresh; no signed-in accounts or installed game; later clearly-labelled local fixtures",
                   inventory={key:dict(phases=phases, not_covered=gap) for key,(phases,gap) in scope.items()},
                   capture="Windows Graphics Capture(HWND) or PrintWindow(client only); visible UI Automation + foreground mouse input", routes=rows)
     proc = None
@@ -283,10 +339,11 @@ def main():
                      "USERPROFILE","USERNAME","COMPUTERNAME","HOMEDRIVE","HOMEPATH","APPDATA","LOCALAPPDATA",
                      "TEMP","TMP","COMSPEC","PROCESSOR_ARCHITECTURE","NUMBER_OF_PROCESSORS","PUBLIC","DOTNET_ROOT"}
         env = {k:v for k,v in os.environ.items() if k.upper() in permitted}
-        env.update(MEOW_TEST_OFFLINE="1", MEOW_UI_ACCEPTANCE="1", MEOW_PYTHON=sys.executable, PYTHONUTF8="1",
+        env.update(MEOW_UI_ACCEPTANCE="1", MEOW_PYTHON=sys.executable, PYTHONUTF8="1",
                    COREHOST_TRACE="1", COREHOST_TRACEFILE=str(Path(os.environ["RUNNER_TEMP"])/"meow-host.log"),
                    WEBVIEW2_USER_DATA_FOLDER=str(Path(os.environ["RUNNER_TEMP"]) / "meow-webview"),
                    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--force-renderer-accessibility")
+        if report["network"]=="offline": env["MEOW_TEST_OFFLINE"]="1"
         report["exe_sha256"] = sha(exe)
         report["app_dll_sha256"] = sha(exe.with_suffix(".dll"))
         ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
@@ -318,8 +375,13 @@ def main():
                         row_.update(status="prerequisite-absent", reason=reason)
                         continue
                 for click in clicks:
-                    ui.click(click)
-                ui.find(marker, 35 if phase == "oobe" else 10)
+                    if click=="FIXTURE":
+                        report["local_fixture"]=seed(exe)
+                    else:
+                        ui.click(click)
+                if slug=="home":
+                    wait_onboarding()
+                ui.find(marker,45 if phase.startswith(("oobe","download","online")) else 25)
                 time.sleep(.65)
                 ui.find(marker)
                 row_.update(ui.capture(a.out / (slug + ".png")), marker=marker, status="captured")
@@ -328,6 +390,10 @@ def main():
             except Exception as e:
                 row_.update(status="failed", reason=str(e) if isinstance(e, Blocked) else type(e).__name__)
                 failed_phase = phase
+                print("Route failed:",slug,row_.get("reason",""),flush=True)
+                if phase!="oobe":
+                    try: ui.click("ESC")
+                    except Exception: pass
                 if phase == "oobe":
                     raise Blocked("Cannot continue past genuine onboarding: " + slug) from e
             finally:

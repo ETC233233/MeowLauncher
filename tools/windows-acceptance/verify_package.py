@@ -7,6 +7,8 @@ from pathlib import Path
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+from package_update import app_xbf_paths
 
 
 def verify(source, out, version):
@@ -23,7 +25,7 @@ def verify(source, out, version):
         manifest = json.loads(z.read("meow-update.json"))
         required = {"Assets/Onboarding/oobe.html", "Backend/ml2/core.py", "Backend/sidecar.py",
                     "MeowLauncher.WinUI.pri", "MeowLauncher.WinUI.exe", "MeowLauncher.WinUI.dll",
-                    "MeowLauncher.WinUI.runtimeconfig.json", "MeowLauncher.Updater.exe", "MeowLauncher.Updater.dll"}
+                    "MeowLauncher.WinUI.runtimeconfig.json", "MeowLauncher.Updater.exe", "MeowLauncher.Updater.dll"} | app_xbf_paths()
         if (len(set(names)) != len(names) or sorted(names) != manifest["files"] or manifest["version"] != version
                 or not required.issubset(names) or z.testzip() is not None):
             raise ValueError("Portable contents, CRC or ownership manifest mismatch")
