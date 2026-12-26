@@ -1,6 +1,7 @@
 """Core launching engine: version discovery, JSON inheritance, arguments, launch."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -701,6 +702,13 @@ def _decode_out(raw: bytes) -> str:
     return raw.decode("utf-8", "replace").rstrip()
 
 
+def launch_log_marker(mc: Path) -> bytes:
+    """Separate launches in the append-only log shared by same-named instances."""
+    root = os.path.normcase(os.path.abspath(mc))
+    tag = hashlib.sha256(os.fsencode(root)).hexdigest()[:20]
+    return f"[MeowLauncher] Java launch {tag}\n".encode("ascii")
+
+
 class Launcher:
     """Runs a version and streams output to a callback."""
 
@@ -729,8 +737,9 @@ class Launcher:
         # 直接把子进程输出重定向进日志文件：启动器退出后管道不再断，
         # 游戏不会因为写满管道阻塞（之前 UI quit 后 forge 卡死在 mod 加载）。
         logf = open(self.log_path, "ab", buffering=0)
-        log_start = logf.tell()
         try:
+            logf.write(launch_log_marker(self.version.mc))
+            log_start = logf.tell()
             launch_cmd = [*getattr(self.opt, "wrapper", []), *cmd]
             self.proc = subprocess.Popen(launch_cmd, cwd=str(cwd), env=env,
                                          stdin=subprocess.DEVNULL,
