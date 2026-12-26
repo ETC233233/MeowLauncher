@@ -23,6 +23,23 @@ public partial class App : Application
         PrepareWebView2UserDataFolder();
         UnhandledException += (_, e) =>
         {
+#if DEBUG
+            // The real hosted-CI launch has no account or existing profile. Preserve
+            // the startup-only XAML diagnostic locally; the harness sanitizes the
+            // message and uploads no raw logs. Never enables a hidden UI path.
+            if (MainWindow is null && Environment.GetEnvironmentVariable("MEOW_UI_ACCEPTANCE") == "1")
+            {
+                try
+                {
+                    var exceptions = new List<object>();
+                    for (var ex = e.Exception; ex is not null && exceptions.Count < 8; ex = ex.InnerException)
+                        exceptions.Add(new { type = ex.GetType().FullName, hresult = $"0x{ex.HResult:x8}", message = ex.Message });
+                    File.WriteAllText(Path.Combine(Services.AppPreferencesStore.FolderPath, "startup-xaml.json"),
+                        System.Text.Json.JsonSerializer.Serialize(new { event_message = e.Message, exceptions }));
+                }
+                catch { }
+            }
+#endif
             LogCrash("XamlUnhandled", e.Exception);
             e.Handled = true;
             try { MainWindow?.ShowCrashToast(); } catch { }

@@ -1,6 +1,10 @@
 """Bounded, app-specific startup diagnostics for hosted CI. Never upload raw Windows or user logs."""
+import json
 import os
 import re
+import subprocess
+import tempfile
+import shutil
 from datetime import datetime
 from pathlib import Path
 import xml.etree.ElementTree as ET
@@ -63,6 +67,67 @@ def windows_events(pid, launched_at, exe_path):
     return result
 
 
+def safe_startup_message(message):
+    """Debug, startup-only data from a fresh hosted profile. Retain package-relative
+    XAML resources/line numbers, but redact external URI/path and credential-like text."""
+    msg=str(message)[:2000]
+    msg=re.sub(r"(?i)\b(?:https?://|file:/+)[^\s'\"]+", "[redacted URI]", msg)
+    msg=re.sub(r"(?i)(?:\b[A-Z]:[\\/]|\\\\)[^\r\n'\",;<>)]*", "[redacted path]", msg)
+    msg=re.sub(r"(?i)\b(?:authorization|access_token|refresh_token|client_secret)\b[^\r\n]*",
+               "[redacted credential]", msg)
+    msg=re.sub(r"(?i)\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b","[redacted ID]",msg)
+    return re.sub(r"[A-Za-z0-9_+=/-]{80,}", "[redacted token]",msg)[:1000]
+
+
+XAML_FILES=("App.xbf","MainWindow.xbf","Themes/AppTheme.xbf","Themes/WidgetTints.xbf")
+
+
+def packaged_xaml_summary(exe):
+    """List concrete XBF files and check relevant entries in generated *app* PRI.
+    Do not upload the dump; it may include all string resources and absolute paths."""
+    root=exe.parent
+    out={"physical_xbf":{name:(root/name).is_file() for name in XAML_FILES}}
+    executable=shutil.which("makepri.exe")
+    if executable is None:
+        sdk=Path(os.environ.get("ProgramFiles(x86)",r"C:\Program Files (x86)"))/"Windows Kits"/"10"/"bin"
+        choices=list(sdk.glob("*/x64/makepri.exe"))
+        if choices:
+            def version(p):
+                return tuple(int(x) for x in p.parent.parent.name.split(".")) if re.fullmatch(r"\d+(?:\.\d+)+",p.parent.parent.name) else ()
+            executable=str(max(choices,key=version))
+    if executable is None:
+        out["makepri"]="SDK tool unavailable"
+        return out
+    pri=root/"MeowLauncher.WinUI.pri"
+    if not pri.is_file():
+        out["makepri"]="App PRI missing"
+        return out
+    with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as tmp:
+        dump=Path(tmp)/"app-pri.xml"
+        try:
+            result=subprocess.run([executable,"dump","/if",str(pri),"/of",str(dump),"/dt","Basic"],
+                                  capture_output=True,timeout=25,creationflags=subprocess.CREATE_NO_WINDOW)
+            out["makepri_exit"]=result.returncode
+            if result.returncode or not dump.is_file():
+                return out
+            entries={target:False for target in XAML_FILES}
+            basenames={target:target.split("/")[-1].lower() for target in XAML_FILES}
+            for _,el in ET.iterparse(dump,events=("end",)):
+                # The Basic dump can represent nested directory paths by
+                # ResourceMapSubtree elements. A basename match is a useful
+                # clue, not proof that the precise URI resolves at runtime.
+                values=[str(v).replace("\\","/").lower() for v in el.attrib.values()]
+                if el.text:
+                    values.append(el.text.replace("\\","/").lower())
+                for name,base in basenames.items():
+                    entries[name]|=any(v==base or v.endswith("/"+base) for v in values)
+                el.clear()
+            out["pri_contains_xbf_basename"]=entries
+        except (OSError,subprocess.TimeoutExpired,ET.ParseError) as e:
+            out["makepri_status"]=type(e).__name__
+    return out
+
+
 def snapshot(proc, launched_at, exe, host_log):
     # Called only after starting the proven-fresh candidate. Read only its logs.
     info={"exit_before_cleanup":None if proc.poll() is None else f"0x{proc.returncode & 0xFFFFFFFF:08x}"}
@@ -76,7 +141,16 @@ def snapshot(proc, launched_at, exe, host_log):
         info["managed_exception_types"]=sorted(set(re.findall(r"\b(?:System|Microsoft|WinRT)(?:\.\w+)+Exception\b",c)))[:8]
         info["managed_frames"]=sorted(set(re.findall(r"\bMeowLauncher\.WinUI\.[\w.]+(?=\()",c)))[:12]
         info["managed_hresult"]=sorted(set(re.findall(r"0x[0-9a-fA-F]{8}\b",c)))[:8]
-    except (OSError,UnicodeError):
+        xaml=folder/"startup-xaml.json"
+        if xaml.is_file():
+            early=json.loads(xaml.read_text(encoding="utf8"))
+            info["early_xaml"]={
+                "event_message":safe_startup_message(early.get("event_message","")),
+                "exceptions":[dict(type=safe_startup_message(e.get("type","")),
+                                   hresult=safe_startup_message(e.get("hresult","")),
+                                   message=safe_startup_message(e.get("message",""))) for e in early.get("exceptions",[])[:8]]
+            }
+    except (OSError,UnicodeError,ValueError,TypeError):
         info["app_log_status"]="unavailable"
     try:
         # Allowlisted booleans only: full host trace contains local paths.
@@ -93,4 +167,9 @@ def snapshot(proc, launched_at, exe, host_log):
         info["app_events"]=windows_events(proc.pid,launched_at,exe)
     except Exception as e:
         info["event_query_status"]=type(e).__name__
+    if proc.poll() is not None and "MainWindow constructed" not in info.get("bootstrap_markers",[]):
+        try:
+            info["packaged_xaml"]=packaged_xaml_summary(exe)
+        except Exception as e:
+            info["packaged_xaml"]={"unavailable":type(e).__name__}
     return info

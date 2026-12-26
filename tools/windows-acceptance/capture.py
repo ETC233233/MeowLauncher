@@ -280,7 +280,7 @@ def main():
                      "USERPROFILE","USERNAME","COMPUTERNAME","HOMEDRIVE","HOMEPATH","APPDATA","LOCALAPPDATA",
                      "TEMP","TMP","COMSPEC","PROCESSOR_ARCHITECTURE","NUMBER_OF_PROCESSORS","PUBLIC","DOTNET_ROOT"}
         env = {k:v for k,v in os.environ.items() if k.upper() in permitted}
-        env.update(MEOW_TEST_OFFLINE="1", MEOW_PYTHON=sys.executable, PYTHONUTF8="1",
+        env.update(MEOW_TEST_OFFLINE="1", MEOW_UI_ACCEPTANCE="1", MEOW_PYTHON=sys.executable, PYTHONUTF8="1",
                    COREHOST_TRACE="1", COREHOST_TRACEFILE=str(Path(os.environ["RUNNER_TEMP"])/"meow-host.log"),
                    WEBVIEW2_USER_DATA_FOLDER=str(Path(os.environ["RUNNER_TEMP"]) / "meow-webview"),
                    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--force-renderer-accessibility")
@@ -290,6 +290,9 @@ def main():
         report["publish_layout"]={name:(exe.parent/name).is_file() for name in
             ("coreclr.dll","hostfxr.dll","Microsoft.UI.Xaml.dll","Microsoft.WindowsAppRuntime.Bootstrap.dll",
              "MeowLauncher.WinUI.pri","MeowLauncher.WinUI.runtimeconfig.json","Assets/Onboarding/oobe.html","Backend/sidecar.py")}
+        report["publish_layout"]["resource_files"]=sorted(
+            p.relative_to(exe.parent).as_posix() for p in exe.parent.rglob("*")
+            if p.is_file() and p.suffix.lower() in {".pri",".xbf"})[:200]
         launched_at = datetime.now(timezone.utc)
         proc = subprocess.Popen([str(exe)], cwd=exe.parent, env=env)
         child_session=wintypes.DWORD()

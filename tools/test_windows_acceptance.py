@@ -12,7 +12,7 @@ HELPERS = Path(__file__).resolve().parent / "windows-acceptance"
 sys.path.insert(0, str(HELPERS))
 from capture import Blocked, guard
 from datetime import datetime, timezone
-from startup_diagnostics import summarize_event
+from startup_diagnostics import summarize_event, safe_startup_message
 from gallery import stage
 from inventory import inventory
 from routes import routes
@@ -37,6 +37,13 @@ class EvidenceTests(unittest.TestCase):
         self.assertIsNone(summarize_event(xml,299,start,exe))
         self.assertIsNone(summarize_event(xml,298,start,r"C:\other\MeowLauncher.WinUI.exe"))
         self.assertIsNone(summarize_event(xml,298,start.replace(hour=13),exe))
+
+    def test_startup_message_keeps_xaml_line_but_redacts_external_path_and_url(self):
+        msg=safe_startup_message(r'Failed ms-appx:///Themes/AppTheme.xaml [Line: 12] file C:\Users\Guest\app.json; https://example.test/private?token=foo')
+        self.assertIn("ms-appx:///Themes/AppTheme.xaml [Line: 12]",msg)
+        self.assertNotIn("Guest",msg)
+        self.assertNotIn("example.test",msg)
+        self.assertNotIn("foo",msg)
 
     def test_route_names_unique_and_safe(self):
         self.assertEqual(len(routes), len({r[1] for r in routes}))
