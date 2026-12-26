@@ -163,7 +163,8 @@ def version_of(java_exe: str | Path) -> str:
         flags = 0
         if os.name == "nt":
             flags = 0x08000000  # CREATE_NO_WINDOW
-        p = subprocess.run([str(java_exe), "-version"], capture_output=True, text=True, timeout=20,
+        from .java_path import executable_argument
+        p = subprocess.run([executable_argument(java_exe), "-version"], capture_output=True, text=True, timeout=20,
                            creationflags=flags)
         return (p.stderr or p.stdout or "").strip().splitlines()[0]
     except Exception:

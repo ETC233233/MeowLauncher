@@ -15,6 +15,7 @@ import tempfile
 import zipfile
 
 from .net import resource_filename
+from .java_path import executable_argument
 
 VENDOR_DIR = {"zulu": "Zulu", "temurin": "Eclipse Adoptium", "microsoft": "Microsoft"}
 
@@ -74,18 +75,38 @@ def _verify(root, major):
 
 def _probe_vendor_runtime(path, major):
     # Always run the inspected vendor archive as the current user, never elevated.
-    # Do not invoke binaries discovered in an unrelated pre-existing directory.
+    # Strip JVM option injection and keep CI/session secrets out of this subprocess.
+    allowed = {"SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "TEMP", "TMP", "USERPROFILE",
+               "HOMEDRIVE", "HOMEPATH", "COMSPEC", "NUMBER_OF_PROCESSORS",
+               "PROCESSOR_ARCHITECTURE", "PROCESSOR_IDENTIFIER"}
+    env = {key: value for key, value in os.environ.items() if key.upper() in allowed}
+    argument = executable_argument(path)
+    bin_path = Path(argument).parent
+    env["JAVA_HOME"] = str(bin_path.parent)
+    env["PATH"] = os.pathsep.join([str(bin_path), str(Path(os.environ.get("SystemRoot", "C:/Windows")) / "System32")])
     try:
-        env = {key: value for key, value in os.environ.items()
-               if key.upper() not in {"JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "CLASSPATH"}}
-        proc = subprocess.run([str(path), "-XshowSettings:properties", "-version"], cwd=path.parent, env=env,
+        proc = subprocess.run([argument, "-XshowSettings:properties", "-version"], cwd=bin_path, env=env,
                               capture_output=True, text=True, errors="replace", timeout=20,
                               creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
-        output = proc.stdout + proc.stderr
-        if proc.returncode:
-            raise ValueError("非零退出状态")
-    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+    except (OSError, subprocess.TimeoutExpired) as exc:
         raise InstallError("invalid_runtime", f"运行时自检未通过：{exc}") from exc
+    output = proc.stdout + proc.stderr
+    if proc.returncode:
+        code = proc.returncode & 0xffffffff
+        # Do not include a raw properties/environment dump. Keep the short Java
+        # launcher diagnostic, if present, and never log arbitrary option values.
+        diagnostic = next((line.strip() for line in proc.stderr.splitlines() if re.match(
+            r"^\s*(?:Error:.*(?:java\.dll|jvm\.cfg|JVM DLL|Java Runtime Environment|Java Virtual Machine)"
+            r"|Error occurred during initialization of VM|Could not reserve enough space)", line, re.I)), "")
+        diagnostic = "".join(c if c.isprintable() else " " for c in diagnostic)[:240]
+        if "://" in diagnostic or re.search(r"(?i)(token|secret|password|authorization|api[_ -]?key)\s*[=:]", diagnostic):
+            diagnostic = ""
+        if not diagnostic:
+            diagnostic = {0xc0000135: "缺少 DLL 依赖", 0xc000007b: "DLL 架构不兼容",
+                          0xc0000142: "DLL 初始化失败"}.get(code, "Java 无法正常启动")
+        if os.name == "nt" and argument == str(path):
+            diagnostic += "。若运行时不支持当前目录字符，请改选较短且无需特殊字符的文件夹"
+        raise InstallError("invalid_runtime", f"运行时自检未通过（退出码 {proc.returncode} / 0x{code:08X}）：{diagnostic}")
     version = re.search(r"^\s*java\.version\s*=\s*(?:1\.)?(\d+)", output, re.M)
     if not version or int(version[1]) != major:
         raise InstallError("wrong_version", f"运行时实际报告的版本不是 Java {major}。")
@@ -256,9 +277,13 @@ def install(major, vendor, scope, directory, fetch, on_log=None):
         try:
             if not target.is_dir() or _linked(target):
                 raise ValueError()
-            return str(_verify(target, major))
+            existing = _verify(target, major)
         except (OSError, ValueError, InstallError):
             raise InstallError("collision", f"目标已存在且不是匹配的 Java，未更改：{target}")
+        # The user explicitly selected this directory, and it is structurally a
+        # matching JRE. Check that it really runs before reporting a successful reuse.
+        _probe_vendor_runtime(existing, major)
+        return str(existing)
     try:
         with tempfile.TemporaryDirectory(prefix=".ml-java-", dir=parent if scope == "custom" else None) as tmp:
             work = Path(tmp).resolve()
@@ -288,6 +313,7 @@ def install(major, vendor, scope, directory, fetch, on_log=None):
             actual = _verify(target, major)
             if actual != target / exe:
                 raise InstallError("invalid_runtime", "安装后的 Java 路径与已验证的路径不一致。")
+            _probe_vendor_runtime(actual, major)
             return str(actual)
     except PermissionError as exc:
         raise InstallError("permission", f"没有写入权限：{target}。请改选可写目录。") from exc

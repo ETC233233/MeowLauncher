@@ -17,6 +17,7 @@ from typing import Any, Callable
 import ml2.version as _ver
 from ml2 import isolation
 from ml2.instance_paths import instance_dir, linked, valid_id
+from ml2.java_path import executable_argument
 
 APP_NAME = _ver.APP_NAME
 APP_VERSION = _ver.APP_VERSION
@@ -175,7 +176,7 @@ def java_details(path: Path) -> dict:
     arch = re.search(r'OS_ARCH="([^"]+)"', text)
     if not version or not arch:
         probe = path.with_name("java.exe") if path.name.lower() == "javaw.exe" and path.with_name("java.exe").is_file() else path
-        proc = subprocess.run([str(probe), "-XshowSettings:properties", "-version"], capture_output=True,
+        proc = subprocess.run([executable_argument(probe), "-XshowSettings:properties", "-version"], capture_output=True,
                               text=True, errors="replace", timeout=8,
                               creationflags=0x08000000 if os.name == "nt" else 0)
         if proc.returncode != 0: raise RuntimeError("Java 无法运行")
@@ -675,7 +676,7 @@ class Version:
             cleaned.append(x)
         jvm = cleaned
         extra = split_arguments(opt.extra_jvm)
-        cmd = [str(java), f"-Xms{opt.min_mem}", f"-Xmx{opt.max_mem}"] + jvm + extra
+        cmd = [executable_argument(java), f"-Xms{opt.min_mem}", f"-Xmx{opt.max_mem}"] + jvm + extra
         cmd += [f"-Djava.library.path={natives}", f"-Djna.tmpdir={natives}",
                 f"-Dorg.lwjgl.system.SharedLibraryExtractPath={natives}/lwjgl",
                 f"-Dio.netty.native.workdir={natives}",

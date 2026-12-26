@@ -186,7 +186,8 @@ def _run_installer_once(jar: Path, mc_dir: Path, java_exe: str, on_log, mirror: 
                                encoding="utf-8")
         except Exception as exc:  # noqa: BLE001
             on_log(f"[提示] 写 launcher_profiles.json 失败（{exc}），安装器可能拒绝安装")
-    cmd = [java_exe, "-jar", str(jar), "--installClient", str(mc_dir)]
+    from .java_path import executable_argument
+    cmd = [executable_argument(java_exe), "-jar", str(jar), "--installClient", str(mc_dir)]
     if mirror:
         cmd += ["--mirror", mirror]
     on_log(f"[安装] {' '.join(cmd)}")

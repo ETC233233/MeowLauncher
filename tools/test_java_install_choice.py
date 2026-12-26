@@ -15,7 +15,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from ml2 import java, java_install as install, loaders
+from ml2 import java, java_install as install, java_path, loaders
 spec = importlib.util.spec_from_file_location("sidecar_java", ROOT / "MeowLauncher.WinUI/Backend/sidecar.py")
 sidecar = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sidecar)
@@ -32,7 +32,7 @@ class JavaInstaller(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name).resolve()
         self.parent = self.root / "我的 Java Runtimes"
         self.parent.mkdir()
         self.system = self.root / "Program Files" / "Zulu"
@@ -71,7 +71,7 @@ class JavaInstaller(unittest.TestCase):
         exe = Path(r["path"])
         self.assertEqual(exe, self.target / "vendor-17/bin/java.exe")
         self.assertEqual(exe.read_bytes(), executable())
-        self.probe.assert_called_once()
+        self.assertEqual(self.probe.call_count, 2)
         self.elevate.assert_not_called()
         self.assertFalse(self.system.exists())
         self.assertEqual(self.choose()["path"], str(exe))
@@ -162,12 +162,55 @@ class JavaInstaller(unittest.TestCase):
         self.assertEqual(self.choose()["code"], "invalid_runtime")
         self.assertFalse(any(self.parent.iterdir()))
 
+    def test_final_runtime_also_requires_a_successful_jvm(self):
+        self.probe.side_effect = [None, install.InstallError("invalid_runtime", "无法启动")]
+        r = self.choose()
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["code"], "invalid_runtime")
+        self.assertEqual(self.probe.call_args.args[0], self.target / "vendor-17/bin/java.exe")
+        self.assertTrue(self.target.is_dir())
+        # Reopening the chooser must not accept the failed runtime based on metadata alone.
+        self.probe.side_effect = install.InstallError("invalid_runtime", "无法启动")
+        self.assertFalse(self.choose()["ok"])
+
     def test_loader_cannot_bypass_choice(self):
         with patch.object(java, "find_java_any", return_value=[]):
             with self.assertRaisesRegex(RuntimeError, "Java 管理"):
                 loaders._java_for_installer("1.20.1", lambda _: None)
         self.download.assert_not_called()
         self.elevate.assert_not_called()
+
+
+class RuntimeInvocation(unittest.TestCase):
+    def test_short_path_requires_exact_file_identity(self):
+        actual = r"C:\我的 Java\bin\java.exe"
+        alias = r"C:\JAVA~1\bin\java.exe"
+        with patch.object(java_path, "_windows_short_path", return_value=alias), \
+             patch.object(java_path, "_needs_ansi_alias", return_value=False), \
+             patch.object(java_path.os.path, "samefile", return_value=True) as same:
+            self.assertEqual(java_path._verified_short_alias(actual), alias)
+            same.assert_called_once_with(actual, alias)
+            same.return_value = False
+            self.assertEqual(java_path._verified_short_alias(actual), actual)
+            same.side_effect = OSError("missing")
+            self.assertEqual(java_path._verified_short_alias(actual), actual)
+
+    def test_failed_probe_reports_exit_and_specific_error_without_env(self):
+        from types import SimpleNamespace
+        # This class does not mock the runtime verifier.
+        with patch.dict(os.environ, JAVA_HOME="wrong", JAVA_TOOL_OPTIONS="-javaagent:bad.jar",
+                        GITHUB_TOKEN="not-a-value-to-copy"):
+            failed = SimpleNamespace(returncode=2, stdout="",
+                     stderr="Error: could not find java.dll\nGITHUB_TOKEN=not-a-value-to-copy\n")
+            with patch.object(install.subprocess, "run", return_value=failed) as run, \
+                 patch.object(install, "executable_argument", return_value=str(Path.cwd() / "bin/java.exe")):
+                with self.assertRaisesRegex(install.InstallError, r"退出码 2.*could not find java.dll") as failure:
+                    install._probe_vendor_runtime(Path.cwd() / "bin/java.exe", 17)
+                self.assertNotIn("not-a-value-to-copy", str(failure.exception))
+                env = run.call_args.kwargs["env"]
+                self.assertNotIn("GITHUB_TOKEN", env)
+                self.assertNotIn("JAVA_TOOL_OPTIONS", env)
+                self.assertEqual(env["JAVA_HOME"], str(Path.cwd()))
 
 
 @unittest.skipUnless(os.name == "nt" and os.environ.get("JAVA_HOME_17_X64"),
@@ -178,8 +221,9 @@ class WindowsJavaSmoke(unittest.TestCase):
         # then exercise the same zip validation, Windows staging and JVM probe.
         jdk = Path(os.environ["JAVA_HOME_17_X64"])
         self.assertTrue((jdk / "bin/java.exe").is_file())
+        install._probe_vendor_runtime(jdk / "bin/java.exe", 17)
         with tempfile.TemporaryDirectory() as tmp:
-            parent = Path(tmp) / "我的 Java 安装位置"
+            parent = Path(tmp).resolve() / "我的 Java 安装位置"
             parent.mkdir()
             def local_package(url, dest, **kw):
                 with zipfile.ZipFile(dest, "w") as archive:
@@ -191,9 +235,13 @@ class WindowsJavaSmoke(unittest.TestCase):
                 r = sidecar.install_java(17, {"vendor": "zulu", "scope": "custom", "directory": str(parent)})
                 self.assertTrue(r["ok"], r)
                 exe = parent / "zulu-17/jdk17/bin/java.exe"
-                self.assertEqual(Path(r["path"]), exe)
-                verified = subprocess.run([str(exe), "-version"], capture_output=True, timeout=20)
-                self.assertEqual(verified.returncode, 0)
+                self.assertTrue(Path(r["path"]).samefile(exe))
+                # This is the same OS process path rule used by the game and
+                # Forge, not a skip or a substitute ASCII installation.
+                argument = install.executable_argument(exe)
+                self.assertTrue(Path(argument).samefile(exe))
+                verified = subprocess.run([argument, "-version"], capture_output=True, timeout=20)
+                self.assertEqual(verified.returncode, 0, verified.stderr)
                 self.assertIn(b'"17', verified.stderr)
                 elevated.assert_not_called()
 
