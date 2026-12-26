@@ -38,7 +38,7 @@ MeowLauncher 是一款面向 Windows 的开源 Minecraft: Java Edition 启动器
 
 ![MeowLauncher 获取页面](assets/readme/get.png)
 
-*以上为仓库已有的真实界面截图，最新开发版本的界面可能有所变化。*
+*以上为 1.0.0-01226-23 Beta 候选在 Windows 上的真实运行截图，尚未作为公开版本发布。*
 
 ## 下载与安装
 

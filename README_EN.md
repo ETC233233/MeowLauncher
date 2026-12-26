@@ -34,9 +34,9 @@ MeowLauncher is an open-source Minecraft: Java Edition launcher built for Window
 - **Multiplayer without an additional third-party account** (developer testing) — Minecraft identity verification, rooms and invitations, backed by Cloudflare Workers, our relay infrastructure and EasyTier.
 - **Updates and task management** — update checking, announcements, task progress and portable update rollback mechanisms.
 
-![MeowLauncher resource browser](assets/readme/get.png)
+![MeowLauncher Get page, version catalogue](assets/readme/get.png)
 
-*The images above are existing screenshots from the project repository. The current build may look different.*
+*The images above are actual Windows screenshots of the 1.0.0-01226-23 Beta candidate, which has not been publicly released.*
 
 ## Download and installation
 
