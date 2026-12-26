@@ -1,0 +1,430 @@
+{
+  "commit": "84d7887846d6794e6198e4f1f55e842d14ca533c",
+  "run_id": 51959583638,
+  "jobs": [
+    {
+      "name": "portable-rehearsal",
+      "conclusion": "success",
+      "status": "completed",
+      "id": 160649551963,
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-dotnet@v5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-python@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Publish an unpromoted candidate locally (no installer, no release)",
+          "conclusion": "success"
+        },
+        {
+          "name": "Verify candidate portable ZIP, ownership, contents and offer without uploading",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-python@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-dotnet@v5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "name": "windows-ui (windows-2022, offline, review)",
+      "conclusion": "success",
+      "status": "completed",
+      "id": 160649552212,
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-dotnet@v5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-python@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Publish real Review launcher and Windows App SDK runtime to disposable directory",
+          "conclusion": "success"
+        },
+        {
+          "name": "Publish real unpromoted public Beta launcher and Windows App SDK runtime (local only)",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Install desktop test dependencies",
+          "conclusion": "success"
+        },
+        {
+          "name": "Build HWND-only compositor capture helper (PrintWindow fallback if SDK unavailable)",
+          "conclusion": "success"
+        },
+        {
+          "name": "Exercise fresh first-run and native pages using normal UI controls",
+          "conclusion": "success"
+        },
+        {
+          "name": "Index source surfaces separately from observed evidence",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/upload-artifact@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-python@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-dotnet@v5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "name": "windows-ui (windows-2025, public-catalog, review)",
+      "conclusion": "success",
+      "status": "completed",
+      "id": 160649552256,
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-dotnet@v5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-python@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Publish real Review launcher and Windows App SDK runtime to disposable directory",
+          "conclusion": "success"
+        },
+        {
+          "name": "Publish real unpromoted public Beta launcher and Windows App SDK runtime (local only)",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Install desktop test dependencies",
+          "conclusion": "success"
+        },
+        {
+          "name": "Build HWND-only compositor capture helper (PrintWindow fallback if SDK unavailable)",
+          "conclusion": "success"
+        },
+        {
+          "name": "Exercise fresh first-run and native pages using normal UI controls",
+          "conclusion": "success"
+        },
+        {
+          "name": "Index source surfaces separately from observed evidence",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/upload-artifact@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-python@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-dotnet@v5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "name": "windows",
+      "conclusion": "success",
+      "status": "completed",
+      "id": 160649552336,
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-dotnet@v5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-python@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Build WinUI and bundled components",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check backend",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check Meow Doctor",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check Horizon",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check game launch",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check install progress",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check game process tracking",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check downloader on loopback",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check island selection",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check proxy and login polling",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check instance asset target isolation",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check log tail handling",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check version install retry",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check visibility Motion lifecycle",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check Home widget layout",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check actual monitor-aware window sizing",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check native 2D skin pixel composition",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check actual skin bridge message contract",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check Meow Doctor Review-only release gate",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check portable updates",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-python@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-dotnet@v5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "name": "windows-ui (windows-2025, public-catalog, beta)",
+      "conclusion": "success",
+      "status": "completed",
+      "id": 160649552372,
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-dotnet@v5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-python@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Publish real Review launcher and Windows App SDK runtime to disposable directory",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Publish real unpromoted public Beta launcher and Windows App SDK runtime (local only)",
+          "conclusion": "success"
+        },
+        {
+          "name": "Install desktop test dependencies",
+          "conclusion": "success"
+        },
+        {
+          "name": "Build HWND-only compositor capture helper (PrintWindow fallback if SDK unavailable)",
+          "conclusion": "success"
+        },
+        {
+          "name": "Exercise fresh first-run and native pages using normal UI controls",
+          "conclusion": "success"
+        },
+        {
+          "name": "Index source surfaces separately from observed evidence",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/upload-artifact@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-python@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-dotnet@v5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "name": "startup-probe",
+      "conclusion": "skipped",
+      "status": "completed",
+      "id": 160649553211,
+      "steps": []
+    }
+  ],
+  "artifacts": [
+    {
+      "name": "winui-evidence-84d7887846d6794e6198e4f1f55e842d14ca533c-windows-2025-publish-review-public-catalog-1",
+      "id": 17917260478,
+      "digest": "sha256:0c857ab0d97558db6355be9bc98f4f1e94c2ed5fa8b8bb96b20c3f75cdd6be06"
+    },
+    {
+      "name": "winui-evidence-84d7887846d6794e6198e4f1f55e842d14ca533c-windows-2025-publish-beta-public-catalog-1",
+      "id": 17917010797,
+      "digest": "sha256:fa082a319a4b6166252219ece39abe910224de8d509c682802ad1bb49994a977"
+    },
+    {
+      "name": "winui-evidence-84d7887846d6794e6198e4f1f55e842d14ca533c-windows-2022-publish-review-offline-1",
+      "id": 17916563886,
+      "digest": "sha256:a0354d1b6719e6e1264331a38fcaea440f87a928d4f03843532d1699c3744024"
+    }
+  ],
+  "observed": {
+    "ui_route_count": 201,
+    "captured": 187,
+    "prerequisite_absent": 14,
+    "failed": 0,
+    "new_routes_visually_checked": 12,
+    "route_image_sha256_and_dimensions_verified": 187
+  },
+  "prior_run": 51958690252,
+  "backend_log_excerpts": [
+    "2026-12-26T14:14:13.9135610Z HEAD is now at 84d7887 Preserve Java runtime identity across Windows ANSI path aliases\r",
+    "2026-12-26T14:16:39.6062900Z Ran 115 tests in 49.442s\r",
+    "2026-12-26T14:16:39.6063160Z OK\r",
+    "2026-12-26T14:16:42.5047917Z Ran 28 tests in 2.447s\r",
+    "2026-12-26T14:16:42.5048170Z OK\r",
+    "2026-12-26T14:16:43.9425639Z Ran 22 tests in 0.882s\r",
+    "2026-12-26T14:16:43.9425864Z OK\r",
+    "2026-12-26T14:16:44.5799748Z Ran 7 tests in 0.106s\r",
+    "2026-12-26T14:16:44.5799971Z OK\r",
+    "2026-12-26T14:16:45.3154513Z Ran 18 tests in 0.198s\r",
+    "2026-12-26T14:16:45.3154738Z OK\r",
+    "2026-12-26T14:16:45.7428557Z Ran 4 tests in 0.004s\r",
+    "2026-12-26T14:16:45.7428717Z OK\r",
+    "2026-12-26T14:17:02.9639489Z Ran 6 tests in 3.750s\r",
+    "2026-12-26T14:17:02.9639654Z OK\r",
+    "2026-12-26T14:17:06.1687651Z Ran 7 tests in 2.841s\r",
+    "2026-12-26T14:17:06.1687814Z OK\r"
+  ]
+}

@@ -1,0 +1,1311 @@
+{
+  "commit": "84d7887846d6794e6198e4f1f55e842d14ca533c",
+  "run_id": "51959583638",
+  "run_attempt": "1",
+  "status": "captured-defined-routes",
+  "layout": "publish",
+  "channel": "review",
+  "network": "public-catalog read-only",
+  "profile": "fresh; no signed-in accounts or installed game; later clearly-labelled local fixtures",
+  "inventory": {
+    "UI-01": {
+      "phases": [
+        "oobe"
+      ],
+      "not_covered": "Microsoft sign-in, retries, cancellation, browsing an existing directory, replay."
+    },
+    "UI-02": {
+      "phases": [
+        "search",
+        "tasks"
+      ],
+      "not_covered": "Search results, shortcut/focus, resize/DPI, navigation history and instance switching."
+    },
+    "UI-03": {
+      "phases": [
+        "home",
+        "oobe",
+        "home-resize",
+        "home-reentry"
+      ],
+      "not_covered": "Running game, populated widgets, media session, persisted layout."
+    },
+    "UI-04": {
+      "phases": [
+        "download",
+        "online",
+        "online-source-menu"
+      ],
+      "not_covered": "Pack import success/cancel, populated sources, search/breadcrumb restoration."
+    },
+    "UI-05": {
+      "phases": [
+        "download"
+      ],
+      "not_covered": "Populated live catalogue, source switching, cached/offline distinctions."
+    },
+    "UI-06": {
+      "phases": [
+        "download-detail",
+        "download-detail-controls"
+      ],
+      "not_covered": "Requires reachable real catalogue/loader metadata; actual install and change not claimed."
+    },
+    "UI-07": {
+      "phases": [
+        "online",
+        "online-source-menu"
+      ],
+      "not_covered": "Live provider results, source choices, sorting, pagination, install state."
+    },
+    "UI-08": {
+      "phases": [
+        "online-detail"
+      ],
+      "not_covered": "Requires reachable public project; project install not claimed."
+    },
+    "UI-09": {
+      "phases": [
+        "versions",
+        "fixture-list",
+        "fixture-detail",
+        "fixture-nested"
+      ],
+      "not_covered": "Populated multi-root inventory, switching, rename/hide/archive and persisted results."
+    },
+    "UI-10": {
+      "phases": [
+        "fixture-detail"
+      ],
+      "not_covered": "Needs valid and broken disposable game instances, Java, local logs and a running game."
+    },
+    "UI-11": {
+      "phases": [
+        "instance",
+        "fixture-mods"
+      ],
+      "not_covered": "Populated enabled/disabled mods and scoped mutation/recovery."
+    },
+    "UI-12": {
+      "phases": [
+        "assets",
+        "fixture-assets-packs",
+        "fixture-assets-shaders",
+        "fixture-assets-worlds",
+        "fixture-assets-shots"
+      ],
+      "not_covered": "Populated isolated/global resource packs, shaders, worlds, screenshots and datapacks."
+    },
+    "UI-13": {
+      "phases": [
+        "account",
+        "account-menu",
+        "account-dialog",
+        "account-offline",
+        "skin"
+      ],
+      "not_covered": "Authorized premium account, profile changes, friends/capes and sign-out."
+    },
+    "UI-14": {
+      "phases": [
+        "tasks"
+      ],
+      "not_covered": "Live task progress, fail/retry/cancel, invites, process termination and read persistence."
+    },
+    "UI-15": {
+      "phases": [
+        "doctor",
+        "fixture-doctor",
+        "fixture-logs"
+      ],
+      "not_covered": "Actual log/Doctor findings, levels, copy and full diagnostic dialog need instance/log fixtures."
+    },
+    "UI-16": {
+      "phases": [
+        "settings",
+        "settings-appearance",
+        "settings-game",
+        "settings-java",
+        "settings-network",
+        "settings-about"
+      ],
+      "not_covered": "Developer entitlement, setting persistence, updates/install, export and reset confirmations."
+    },
+    "UI-17": {
+      "phases": [],
+      "not_covered": "Developer entitlement, signed online configuration and component download/recovery."
+    },
+    "UI-18": {
+      "phases": [],
+      "not_covered": "Requires authorized online identities and two isolated room endpoints."
+    },
+    "D-01": {
+      "phases": [
+        "oobe",
+        "search"
+      ],
+      "not_covered": "System browser/picker, startup failure/recovery and persisted preferences."
+    },
+    "D-02": {
+      "phases": [],
+      "not_covered": "Disposable instances, saved logs, real Java and reversible install/launch fixtures."
+    },
+    "D-03": {
+      "phases": [
+        "settings-java"
+      ],
+      "not_covered": "Select/add/cancel Java and invalid/valid runtime outcomes."
+    },
+    "D-04": {
+      "phases": [],
+      "not_covered": "Disposable data fixtures; native file picker success/cancel and content rollback."
+    },
+    "D-05": {
+      "phases": [
+        "account"
+      ],
+      "not_covered": "Microsoft identity/authorization, external browser, profile and social actions."
+    },
+    "D-06": {
+      "phases": [],
+      "not_covered": "Persistent reset/update and task confirmations on disposable fixtures."
+    }
+  },
+  "review_only_features": {
+    "Meow Doctor": "Owner deferred from public 1.0; Review-only diagnostic evidence, not a public release feature."
+  },
+  "release_blockers": {
+    "premium_microsoft_oauth_and_social": {
+      "status": "not-run",
+      "reason": "No authorized premium test credentials, friends or real social account."
+    },
+    "minecraft_install_and_real_launch": {
+      "status": "not-run",
+      "reason": "No licensed game/runtime fixture or actual gameplay; local fixture is metadata-only. Public Beta intentional no-account failed task is not game launch or install certification."
+    },
+    "valid_world_and_gameplay_screenshot": {
+      "status": "not-run",
+      "reason": "Local disposable world/preview fixtures are not gameplay data."
+    },
+    "signed_online_component_and_room": {
+      "status": "not-run",
+      "reason": "No authorized online identity pair, signed service config or room endpoint fixture."
+    },
+    "production_installer_and_installed_upgrade": {
+      "status": "not-run",
+      "reason": "Private installer/signing recipe and installed production baseline unavailable; portable rehearsal is separate."
+    },
+    "client_OS_gpu_and_accessibility_matrix": {
+      "status": "not-run",
+      "reason": "Hosted Windows Server images not equivalent to every Windows 10/11 client/GPU/DPI/accessibility environment."
+    }
+  },
+  "capture": "Windows Graphics Capture(HWND) or PrintWindow(client only); visible UI Automation + foreground mouse input",
+  "routes": [
+    {
+      "id": "oobe-welcome",
+      "phase": "oobe",
+      "status": "captured",
+      "image": "oobe-welcome.png",
+      "sha256": "05c7e53aa8a2083234bae07667626ad95255b8f6e4fab7fc65ce188cd3742d7e",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "不再显示"
+    },
+    {
+      "id": "oobe-appearance",
+      "phase": "oobe",
+      "status": "captured",
+      "image": "oobe-appearance.png",
+      "sha256": "e1cce36abaf5f84afa075da41d80d62a4953804245d10561e89250ce965c02d3",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "设置你的外观"
+    },
+    {
+      "id": "oobe-account",
+      "phase": "oobe",
+      "status": "captured",
+      "image": "oobe-account.png",
+      "sha256": "d0722074b4acb6ff4da28d1821ac1761190011177ff6ebd30f85bb09b62e36be",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "稍后再说"
+    },
+    {
+      "id": "oobe-directory",
+      "phase": "oobe",
+      "status": "captured",
+      "image": "oobe-directory.png",
+      "sha256": "f02064d1c7ffdbcb07eccb4a23889e860d651401d4eb80571ba19b3b67977cf4",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "选择默认游戏目录"
+    },
+    {
+      "id": "oobe-updates",
+      "phase": "oobe",
+      "status": "captured",
+      "image": "oobe-updates.png",
+      "sha256": "f883f1dcf22effae75ecb3bca33c810e17267717bcc9d362ae51916ddb4b84f4",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "自动安装更新"
+    },
+    {
+      "id": "oobe-summary",
+      "phase": "oobe",
+      "status": "captured",
+      "image": "oobe-summary.png",
+      "sha256": "4db8904ca43671c1667086d2f20f302a1dad240eb687b9630f82efe37a1f4694",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "进入启动器"
+    },
+    {
+      "id": "home",
+      "phase": "oobe",
+      "status": "captured",
+      "image": "home.png",
+      "sha256": "dfcc3cf0047120b66a80d5f7a498357b5a2c2f875ca6180a976024e5aa973a2b",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "切换到组件板|切换到继续玩"
+    },
+    {
+      "id": "home-widgets",
+      "phase": "home",
+      "status": "captured",
+      "image": "home-widgets.png",
+      "sha256": "9c78b999074692f435337db836102ddd08cb51d69f5f550d1eae5bbf7c0d9840",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "+切换到组件板"
+    },
+    {
+      "id": "home-edit",
+      "phase": "home",
+      "status": "captured",
+      "edit_interactions": {
+        "enter": {
+          "name": "切换布局编辑",
+          "automation_id": "LayoutButton",
+          "control_type": "Button",
+          "rect": [
+            940,
+            82,
+            976,
+            118
+          ],
+          "point": [
+            958,
+            100
+          ],
+          "enabled": true,
+          "visible": true,
+          "item_status": "",
+          "offscreen": 0,
+          "native_class": "WinUIDesktopWin32WindowClass",
+          "uia_hit": {
+            "name": "切换布局编辑",
+            "automation_id": "LayoutButton",
+            "control_type": "Button"
+          },
+          "monitor_geometry": {
+            "window": [
+              0,
+              0,
+              1024,
+              720
+            ],
+            "monitor": [
+              0,
+              0,
+              1024,
+              768
+            ],
+            "work_area": [
+              0,
+              0,
+              1024,
+              720
+            ],
+            "virtual_desktop_xywh": [
+              0,
+              0,
+              1024,
+              768
+            ]
+          },
+          "requested_point_on_monitor": true,
+          "actual_cursor_after_move": [
+            958,
+            100
+          ],
+          "cursor_clamped": false,
+          "actual_cursor_inside_target": true,
+          "actual_cursor_after_click": [
+            958,
+            100
+          ],
+          "input_method": "physical-pointer"
+        },
+        "exit": {
+          "name": "完成布局编辑",
+          "automation_id": "LayoutButton",
+          "control_type": "Button",
+          "rect": [
+            940,
+            82,
+            976,
+            118
+          ],
+          "point": [
+            958,
+            100
+          ],
+          "enabled": true,
+          "visible": true,
+          "item_status": "已选中",
+          "offscreen": 0,
+          "native_class": "WinUIDesktopWin32WindowClass",
+          "uia_hit": {
+            "name": "完成布局编辑",
+            "automation_id": "LayoutButton",
+            "control_type": "Button"
+          },
+          "monitor_geometry": {
+            "window": [
+              0,
+              0,
+              1024,
+              720
+            ],
+            "monitor": [
+              0,
+              0,
+              1024,
+              768
+            ],
+            "work_area": [
+              0,
+              0,
+              1024,
+              720
+            ],
+            "virtual_desktop_xywh": [
+              0,
+              0,
+              1024,
+              768
+            ]
+          },
+          "requested_point_on_monitor": true,
+          "actual_cursor_after_move": [
+            958,
+            100
+          ],
+          "cursor_clamped": false,
+          "actual_cursor_inside_target": true,
+          "actual_cursor_after_click": [
+            958,
+            100
+          ],
+          "input_method": "physical-pointer"
+        }
+      },
+      "image": "home-edit.png",
+      "sha256": "4af24fcd39fd3b8619a8f8902d5078f8f9f29e01c857ac05b6b9f889143917b1",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "@Button:完成布局编辑|拖拽卡片调整位置 · 右键改尺寸或隐藏|+#LayoutButton"
+    },
+    {
+      "id": "home-widget-resize",
+      "phase": "home-resize",
+      "status": "prerequisite-absent",
+      "reason": "Hosted work area has no room for an observable larger window"
+    },
+    {
+      "id": "home-widget-reentry",
+      "phase": "home-reentry",
+      "status": "captured",
+      "image": "home-widget-reentry.png",
+      "sha256": "6f39970dc5b5af17c34d109f4bf23a78b05a3f8146a00daeadb5615f98b2ab7f",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "+切换到组件板&&切换布局编辑"
+    },
+    {
+      "id": "get-download",
+      "phase": "download",
+      "status": "captured",
+      "image": "get-download.png",
+      "sha256": "17544ded896798e445e18dc0abcc0e29eb1d1a4680560694fbf63e0e274c464a",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "正式版|重新读取 Mojang 版本清单|读取版本清单失败"
+    },
+    {
+      "id": "get-snapshots",
+      "phase": "download",
+      "status": "captured",
+      "image": "get-snapshots.png",
+      "sha256": "8a61cb344e03736ad27c63fce6568382f0f8d1f964afd65da32ea4aec7f4d4df",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "+快照"
+    },
+    {
+      "id": "get-historical",
+      "phase": "download",
+      "status": "captured",
+      "image": "get-historical.png",
+      "sha256": "12e4a38811ec5a8bb16669a4d99d66f8fa7ac661d05fd41315972d31f09638bf",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "+远古版"
+    },
+    {
+      "id": "version-detail",
+      "phase": "download-detail",
+      "status": "captured",
+      "image": "version-detail.png",
+      "sha256": "11a10a7ad8edc84d7df0c13c87df0510d271ef3e479bf162910e917bcc74e8fa",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "开始下载并安装此版本"
+    },
+    {
+      "id": "version-detail-invalid-name",
+      "phase": "download-detail-controls",
+      "status": "captured",
+      "image": "version-detail-invalid-name.png",
+      "sha256": "75d97cb030d767ed1792acbcac6a2e701646d1d7b0c03ee72edd50e1d6393e0a",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "!开始下载并安装此版本"
+    },
+    {
+      "id": "get-online",
+      "phase": "online",
+      "status": "captured",
+      "image": "get-online.png",
+      "sha256": "b7c8a847d141f74c5b145dd63bc35a4ecd4a7939a84813fa7700b6ddeb5ca128",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "数据源：Modrinth"
+    },
+    {
+      "id": "online-source-menu",
+      "phase": "online-source-menu",
+      "status": "captured",
+      "image": "online-source-menu.png",
+      "sha256": "2a69f615517a39804c54448b8db70737ff971ac0be9cd54254000af9d477d0b5",
+      "width": 150,
+      "height": 90,
+      "provider": "PrintWindow-client",
+      "surface": "owned-popup",
+      "marker": "官方"
+    },
+    {
+      "id": "online-mods",
+      "phase": "online",
+      "status": "captured",
+      "image": "online-mods.png",
+      "sha256": "aac9bf3174ab82f26ec83ce3989ffbf150aed2d7d4769602e633b30979b2a7ea",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "+分类：Mod"
+    },
+    {
+      "id": "online-resourcepacks",
+      "phase": "online",
+      "status": "captured",
+      "image": "online-resourcepacks.png",
+      "sha256": "3c5607a4bb74fe208017515a7c1aca60a82131e15cf71b11ea262e8d4e8e500d",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "+分类：资源包"
+    },
+    {
+      "id": "online-shaders",
+      "phase": "online",
+      "status": "captured",
+      "image": "online-shaders.png",
+      "sha256": "6545824ce95a02af57fb571b6798bd169d588f0f57ac2d7db3fc5c8f0535a2e7",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "+分类：光影"
+    },
+    {
+      "id": "online-datapacks",
+      "phase": "online",
+      "status": "captured",
+      "image": "online-datapacks.png",
+      "sha256": "767476017c06991f274fcfa42fd87c7a82a785bc326399beaa6145f4176a7e6e",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "+分类：数据包"
+    },
+    {
+      "id": "online-modpacks",
+      "phase": "online",
+      "status": "captured",
+      "image": "online-modpacks.png",
+      "sha256": "6ba4a1804c4114234687b7ee6284299f0ba3496fffa64372e7f1fc10ce367153",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "+分类：整合包"
+    },
+    {
+      "id": "online-project-detail",
+      "phase": "online-detail",
+      "status": "captured",
+      "image": "online-project-detail.png",
+      "sha256": "4ed8dbfc4e9cd1c34375bb556a1802f835cdab2611c45e701f5c3384a84ebd65",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "在浏览器打开项目页"
+    },
+    {
+      "id": "instance-mods",
+      "phase": "instance",
+      "status": "captured",
+      "image": "instance-mods.png",
+      "sha256": "724973ce7afbb2fdf2c49e9b4c6a87db8c7a6abb3f09f4f7a89c552c5db2aafb",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "尚未选择实例&&前往选择实例&&!筛选：全部 Mod&&!检查 Mod 更新"
+    },
+    {
+      "id": "instance-enabled-mods",
+      "phase": "instance",
+      "status": "prerequisite-absent",
+      "reason": "No installed enabled mod."
+    },
+    {
+      "id": "instance-disabled-mods",
+      "phase": "instance",
+      "status": "prerequisite-absent",
+      "reason": "No installed disabled mod."
+    },
+    {
+      "id": "instance-resourcepacks",
+      "phase": "assets",
+      "status": "captured",
+      "image": "instance-resourcepacks.png",
+      "sha256": "4c12811ca4ea2df02b54a31474667e367a2e0faabfa52c3d051a20b862d6f76d",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "+资源包&&尚未选择实例"
+    },
+    {
+      "id": "instance-shaders",
+      "phase": "assets",
+      "status": "captured",
+      "image": "instance-shaders.png",
+      "sha256": "91229537258881de77ce40e609ea54bd171f7f41d6fe3caaa94a6ec5d777655e",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "+光影&&尚未选择实例"
+    },
+    {
+      "id": "instance-worlds",
+      "phase": "assets",
+      "status": "captured",
+      "image": "instance-worlds.png",
+      "sha256": "3ad80dcc18bf437b64aea54ec8b0864daac0c1ad86a563bd16305d1f40453adb",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "+存档&&尚未选择实例"
+    },
+    {
+      "id": "instance-screenshots",
+      "phase": "assets",
+      "status": "captured",
+      "image": "instance-screenshots.png",
+      "sha256": "3e46f04aaa116a32721ffad5cae3864196bcd5f6c446d2bcbe9593faded601d0",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "+截图&&尚未选择实例"
+    },
+    {
+      "id": "versions",
+      "phase": "versions",
+      "status": "captured",
+      "image": "versions.png",
+      "sha256": "3fb2171b9ca666064fa2e959ebb10f42c4f4d9f4242e8d6c5c0fc26fcb37a60e",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "返回实例"
+    },
+    {
+      "id": "doctor-empty",
+      "phase": "doctor",
+      "status": "captured",
+      "review_only_feature": true,
+      "image": "doctor-empty.png",
+      "sha256": "dbf0c18ea891498af5280b69209293c1f88f0cc6b4db609f461574b2ebd5003a",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "尚未选择实例&&!Meow Doctor 诊断当前实例"
+    },
+    {
+      "id": "settings-general",
+      "phase": "settings",
+      "status": "captured",
+      "image": "settings-general.png",
+      "sha256": "f629a6c5a1f66906d1b31253030463fe3faa08f5bcaf1805490d2df742818ca0",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "管理游戏目录"
+    },
+    {
+      "id": "settings-appearance",
+      "phase": "settings-appearance",
+      "status": "captured",
+      "image": "settings-appearance.png",
+      "sha256": "afa81f2c43ddd057e9ffb85fb486f8d61131045db1e9c5820b22e7e80844aaa9",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "主题模式"
+    },
+    {
+      "id": "settings-game",
+      "phase": "settings-game",
+      "status": "captured",
+      "image": "settings-game.png",
+      "sha256": "15aaa6118358c24b036e03d5cfb3b11effef05c82e419077a0aa1308c6815624",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "Java 管理…|Java 运行时"
+    },
+    {
+      "id": "java-manager",
+      "phase": "settings-java",
+      "status": "captured",
+      "image": "java-manager.png",
+      "sha256": "1c78ea7617b37ec1eac68f5c12ec300d2be0fce3368d996a186ae87b150b87f7",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "关闭"
+    },
+    {
+      "id": "java-install-system-choice",
+      "phase": "settings-java",
+      "status": "captured",
+      "java_destination_choice": {
+        "scope": "system",
+        "download_or_elevation_started": false
+      },
+      "image": "java-install-system-choice.png",
+      "sha256": "b27a362d145e32f617886ab4f239d984681366538d84c7054e5157ed76433161",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "+#JavaInstallSystemDestination&&@Button:安装到系统目录"
+    },
+    {
+      "id": "java-install-custom-choice",
+      "phase": "settings-java",
+      "status": "captured",
+      "java_destination_choice": {
+        "scope": "custom",
+        "download_or_elevation_started": false
+      },
+      "image": "java-install-custom-choice.png",
+      "sha256": "46b4f8fe2c3076dc51d7256b154e6635bd5d73cb91c77cd85f2dbf6fafff1f99",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "+#JavaInstallCustomDestination&&@Button:选择文件夹…"
+    },
+    {
+      "id": "settings-network",
+      "phase": "settings-network",
+      "status": "captured",
+      "image": "settings-network.png",
+      "sha256": "223f92fa8c74d034ba2627028a60694473411bcac4f50dd9c1a176ea79c8a6f5",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "网络代理|CurseForge Key"
+    },
+    {
+      "id": "settings-about",
+      "phase": "settings-about",
+      "status": "captured",
+      "image": "settings-about.png",
+      "sha256": "b874fb698c4e85562192a1b823239e67babf6f5d399070b2caa39f6dfcfbd8ba",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "开始新手引导"
+    },
+    {
+      "id": "account",
+      "phase": "account",
+      "status": "captured",
+      "image": "account.png",
+      "sha256": "ac357795fd1c799da54bfb77662f44fa421641bef6f510868e3366eb66d5b087",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "添加账户"
+    },
+    {
+      "id": "account-menu",
+      "phase": "account-menu",
+      "status": "captured",
+      "image": "account-menu.png",
+      "sha256": "42420825ba548bbefc2601694f2b9518fb90993eecb890b02a6800336b7adbbe",
+      "width": 136,
+      "height": 90,
+      "provider": "PrintWindow-client",
+      "surface": "owned-popup",
+      "marker": "添加离线账户"
+    },
+    {
+      "id": "account-offline-dialog",
+      "phase": "account-dialog",
+      "status": "captured",
+      "image": "account-offline-dialog.png",
+      "sha256": "7a373931bfa3adc9d5102f38f39793100c2cc840b7d3a9d7786de518fe7e99f9",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "购买 Minecraft"
+    },
+    {
+      "id": "account-offline",
+      "phase": "account-offline",
+      "status": "captured",
+      "image": "account-offline.png",
+      "sha256": "2f6f5395c993688bbc5bc20cc5337e2b43bef68f8aecb8c4859f6844213fb8eb",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "MeowGuest"
+    },
+    {
+      "id": "account-offline-skin",
+      "phase": "skin",
+      "status": "captured",
+      "skin_preview_mode": "interactive-3D",
+      "actual_skin_render_trace": true,
+      "image": "account-offline-skin.png",
+      "sha256": "1b292f2ce130e695bd250258e4eb980ba3289930d1a98d57fca94a26438e92f6",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "返回账户"
+    },
+    {
+      "id": "global-search",
+      "phase": "search",
+      "status": "captured",
+      "image": "global-search.png",
+      "sha256": "86e5f7e3e1ece04934ac0933e53e351093b2324b50ebd810c7ca0c26652149d7",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "#SearchBox|搜索页面、设置、实例、Mod…"
+    },
+    {
+      "id": "task-island",
+      "phase": "tasks",
+      "status": "captured",
+      "image": "task-island.png",
+      "sha256": "cd8683f3e0426f6848f560b7afd1c9d60aef8a7d932353679a169d6aa352c071",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "#Trigger"
+    },
+    {
+      "id": "tasks",
+      "phase": "tasks",
+      "status": "captured",
+      "image": "tasks.png",
+      "sha256": "3ff2961576e7c23e72c13f0deb3977a15faef292061abd4c7290a23e49c0c070",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "+@RadioButton:任务"
+    },
+    {
+      "id": "notifications",
+      "phase": "tasks",
+      "status": "captured",
+      "image": "notifications.png",
+      "sha256": "dae09849a34f891fe47bd508b53d631dd5f1d0d3b779cf90b32a6c9ae0d1d41f",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "+@RadioButton:通知"
+    },
+    {
+      "id": "settings-appearance-reset-dialog",
+      "phase": "settings-appearance-reset",
+      "status": "captured",
+      "image": "settings-appearance-reset-dialog.png",
+      "sha256": "781b51f861a2a8679408ca774e012ef9f2fe0bba6ec70a27d643760c0f456737",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "@Button:取消"
+    },
+    {
+      "id": "settings-reset-dialog",
+      "phase": "settings-reset",
+      "status": "captured",
+      "image": "settings-reset-dialog.png",
+      "sha256": "0995ce1e2ce77b1168c559d206535183c596602c78fb130852502a4dcc78e925",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "@Button:取消&&恢复默认设置"
+    },
+    {
+      "id": "fixture-versions",
+      "phase": "fixture-list",
+      "status": "captured",
+      "image": "fixture-versions.png",
+      "sha256": "12ee3200c0bb2357581ec109550fb82bd4984ca755f89ea43dbaf1bdc988df37",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "1.20.1-CI-UI-Fixture&&返回实例"
+    },
+    {
+      "id": "fixture-nested-row",
+      "phase": "fixture-nested",
+      "status": "captured",
+      "nested_directory_gate": {
+        "inner_profile_imported": false,
+        "instance_details_visible": false
+      },
+      "image": "fixture-nested-row.png",
+      "sha256": "177530b156526876bfe897df995fdb2a1f3f5502e9bb21ac41e34e6b801a4098",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "CI-Nested-Pack，嵌套目录|CI-Nested-Pack&&嵌套目录|CI-Nested-Pack，嵌套目录&&1.20.1-CI-UI-Fixture"
+    },
+    {
+      "id": "fixture-nested-hint",
+      "phase": "fixture-nested",
+      "status": "captured",
+      "nested_directory_gate": {
+        "inner_profile_imported": false,
+        "instance_details_visible": false
+      },
+      "image": "fixture-nested-hint.png",
+      "sha256": "df0e952643372169e1781bb1351204c759ed3bfc2eb5107a18d24e1873b45258",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "此实例包含嵌套的游戏目录，无法直接启动。请将包含该 .minecraft 的文件夹移至其他目录，再在实例管理中添加其中的 .minecraft 游戏目录。&&@Button:知道了"
+    },
+    {
+      "id": "fixture-version-details",
+      "phase": "fixture-detail",
+      "status": "captured",
+      "image": "fixture-version-details.png",
+      "sha256": "20e7f8d39e153402d6868622be108ff8e5a830224a893a2e419c4d479afbcab6",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "查看实例日志"
+    },
+    {
+      "id": "fixture-rename-dialog",
+      "phase": "fixture-detail",
+      "status": "captured",
+      "image": "fixture-rename-dialog.png",
+      "sha256": "601906268b9d8844cd25db62c900b8ea473efd56c10751c5c81a0a730b991ca3",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "@Button:取消"
+    },
+    {
+      "id": "fixture-archive-dialog",
+      "phase": "fixture-detail",
+      "status": "captured",
+      "image": "fixture-archive-dialog.png",
+      "sha256": "8520ba42670a1d4d8863ddb917002092b5486a1dafd66b9688ca9059f59fb826",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "@Button:取消"
+    },
+    {
+      "id": "fixture-game-log",
+      "phase": "fixture-logs",
+      "status": "captured",
+      "image": "fixture-game-log.png",
+      "sha256": "a1362cce95193d6ad9964dcad0da9cab1f4928f7ca1ac2840101e46cbaae3367",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "选择日志文件&&[12:00:00] [main/INFO]: CI UI fixture log, not a game run."
+    },
+    {
+      "id": "fixture-doctor",
+      "phase": "fixture-doctor",
+      "status": "captured",
+      "review_only_feature": true,
+      "image": "fixture-doctor.png",
+      "sha256": "ae58b892d6360f9d50a6a9bc9011ce2ba568d3da4c11b245c84bc41f5c90f208",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "复制报告"
+    },
+    {
+      "id": "fixture-mods",
+      "phase": "fixture-mods",
+      "status": "captured",
+      "image": "fixture-mods.png",
+      "sha256": "1920c4159b2c1cfd7ba909492d5118943115ca60b4c016da11cb96be5ab613bf",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "CI Fixture Mod|CI-Fixture-Mod.jar"
+    },
+    {
+      "id": "fixture-enabled-mods",
+      "phase": "fixture-mods",
+      "status": "captured",
+      "image": "fixture-enabled-mods.png",
+      "sha256": "3c039f03f60d78690a6da034a78b556b0f4f321f4354d2f19bc30ad3b9127ea9",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "+筛选：已启用 Mod"
+    },
+    {
+      "id": "fixture-disabled-mods",
+      "phase": "fixture-mods",
+      "status": "captured",
+      "image": "fixture-disabled-mods.png",
+      "sha256": "197e350e3f2d2eed6d708e30a66addfba504a4c6f4cc5e15a2b043c8edf5cf81",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "+筛选：已停用 Mod"
+    },
+    {
+      "id": "fixture-resourcepacks",
+      "phase": "fixture-assets-packs",
+      "status": "captured",
+      "image": "fixture-resourcepacks.png",
+      "sha256": "f44a2f0b537b0313f2ec9f242fa874f55e0610da70a0ad9b364ea80b4386460b",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "CI-Fixture-Resource.zip|CI-Fixture-Resource"
+    },
+    {
+      "id": "fixture-shaders",
+      "phase": "fixture-assets-shaders",
+      "status": "captured",
+      "image": "fixture-shaders.png",
+      "sha256": "e8b8114603f6875630d5ce3e49df3807502672d601e12de889dec8340bd63d4f",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "CI-Fixture-Shader.zip|CI-Fixture-Shader"
+    },
+    {
+      "id": "fixture-worlds",
+      "phase": "fixture-assets-worlds",
+      "status": "captured",
+      "image": "fixture-worlds.png",
+      "sha256": "a78fe480798987d4d35abe55182f9dd446643bef040f22d360095d16cb916457",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "CI-Fixture-World"
+    },
+    {
+      "id": "fixture-screenshots",
+      "phase": "fixture-assets-shots",
+      "status": "captured",
+      "image": "fixture-screenshots.png",
+      "sha256": "57517776d37a30c95c86e8ed6909074eeb344205369bf6de7e4b46dad92c6613",
+      "width": 1010,
+      "height": 713,
+      "provider": "WGC-HWND",
+      "surface": "main-window",
+      "marker": "CI-Fixture-Not-Gameplay.png|CI-Fixture-Not-Gameplay"
+    }
+  ],
+  "desktop": {
+    "session_id": 2,
+    "input_desktop_confirmed": true,
+    "windows_build": 26100
+  },
+  "exe_sha256": "3ee92a84f2cef0f23819363f76397b16feaf8f925db3f9a1321c9fe9f8afd831",
+  "app_dll_sha256": "fc547745658002414437c30d8fe71705f60f88a0714666d81d6c3823e184feae",
+  "publish_layout": {
+    "coreclr.dll": true,
+    "hostfxr.dll": true,
+    "Microsoft.UI.Xaml.dll": true,
+    "Microsoft.WindowsAppRuntime.Bootstrap.dll": true,
+    "MeowLauncher.WinUI.pri": true,
+    "MeowLauncher.WinUI.runtimeconfig.json": true,
+    "Assets/Onboarding/oobe.html": true,
+    "Backend/sidecar.py": true,
+    "resource_files": [
+      "App.xbf",
+      "Controls/CatLogoPainter.xbf",
+      "Controls/DoctorDialog.xbf",
+      "Controls/EmptyState.xbf",
+      "Controls/InstancePicker.xbf",
+      "Controls/InstanceSwitcher.xbf",
+      "Controls/LaunchExtraPanel.xbf",
+      "Controls/LoadingBlock.xbf",
+      "Controls/NotificationToastCard.xbf",
+      "Controls/PageSearchBox.xbf",
+      "Controls/SkinHeadView.xbf",
+      "Controls/SkinRenderView.xbf",
+      "Controls/SkinViewer3D.xbf",
+      "Controls/TaskIsland.xbf",
+      "Controls/WallpaperLayer.xbf",
+      "MainWindow.xbf",
+      "MeowLauncher.WinUI.pri",
+      "Microsoft.UI.Xaml.Controls.pri",
+      "Microsoft.UI.pri",
+      "Microsoft.WindowsAppRuntime.pri",
+      "Themes/AppTheme.xbf",
+      "Themes/WidgetTints.xbf",
+      "Views/AccountPage.xbf",
+      "Views/AssetsPage.xbf",
+      "Views/DownloadDetailPage.xbf",
+      "Views/DownloadPage.xbf",
+      "Views/GetPage.xbf",
+      "Views/HomePage.xbf",
+      "Views/InstancePage.xbf",
+      "Views/LogsPage.xbf",
+      "Views/ModsPage.xbf",
+      "Views/OnlineDetailPage.xbf",
+      "Views/OnlinePage.xbf",
+      "Views/OnlineSetupPage.xbf",
+      "Views/RoomPage.xbf",
+      "Views/SettingsPage.xbf",
+      "Views/TasksPage.xbf",
+      "Views/VersionsPage.xbf"
+    ]
+  },
+  "own_windows_last_observed": [
+    {
+      "class_name": "WinUIDesktopWin32WindowClass",
+      "visible": true,
+      "extent": [
+        1008,
+        712
+      ],
+      "root": true
+    },
+    {
+      "class_name": "MSCTFIME UI",
+      "visible": false,
+      "extent": [
+        0,
+        0
+      ],
+      "root": true
+    },
+    {
+      "class_name": "IME",
+      "visible": false,
+      "extent": [
+        0,
+        0
+      ],
+      "root": true
+    }
+  ],
+  "windows_build": 26100,
+  "window_dpi": 96,
+  "monitor_geometry": {
+    "window": [
+      0,
+      0,
+      1024,
+      720
+    ],
+    "monitor": [
+      0,
+      0,
+      1024,
+      768
+    ],
+    "work_area": [
+      0,
+      0,
+      1024,
+      720
+    ],
+    "virtual_desktop_xywh": [
+      0,
+      0,
+      1024,
+      768
+    ]
+  },
+  "local_fixture": {
+    "instance": "1.20.1-CI-UI-Fixture",
+    "contents": [
+      "mod metadata",
+      "pack metadata",
+      "shader directory stub",
+      "world directory stub",
+      "synthetic test log",
+      "labelled non-game preview"
+    ],
+    "meaning": "Disposable local UI fixture; no executable client, genuine gameplay, save or live install claimed."
+  },
+  "nested_fixture": {
+    "outer": "CI-Nested-Pack",
+    "inner": "CI-Inner",
+    "meaning": "Nested-directory fixture, no game binaries."
+  },
+  "startup_diagnostics": {
+    "exit_before_cleanup": null,
+    "bootstrap_markers": [
+      "constructor entered",
+      "InitializeComponent complete",
+      "OnLaunched entered",
+      "MainWindow constructed",
+      "window activated"
+    ],
+    "skin_viewer_diagnostics": [
+      " InitializeComponent begin",
+      " InitializeComponent complete",
+      " InitializeComponent begin",
+      " InitializeComponent complete",
+      " InitializeComponent begin",
+      " InitializeComponent complete",
+      " InitializeComponent begin",
+      " InitializeComponent complete",
+      " InitializeComponent begin",
+      " InitializeComponent complete",
+      " Showing skin view",
+      " Skin view motion started",
+      " Visible skin view; initializing WebView2",
+      " Default EnsureCoreWebView2Async returned; checking core",
+      " CoreWebView2 initialized",
+      " Local renderer navigation started",
+      " Renderer initialized; waiting for actual skin",
+      " 实际皮肤 3D 渲染完成"
+    ],
+    "managed_exception_types": [],
+    "managed_frames": [],
+    "managed_hresult": [],
+    "dotnet_host": {
+      "trace_present": true,
+      "coreclr_mentioned": true,
+      "framework_missing": false,
+      "hostfxr_failure": false
+    },
+    "app_events": []
+  }
+}
