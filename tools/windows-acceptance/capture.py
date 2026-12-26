@@ -217,18 +217,61 @@ class Desktop:
             details["uia_hit"]="unavailable: "+type(e).__name__
         return details
 
+    def monitor_geometry(self):
+        import win32api as wa
+        self.foreground()
+        monitor=wa.GetMonitorInfo(wa.MonitorFromWindow(self.h,2))
+        return {"window":list(self.wg.GetWindowRect(self.h)), "monitor":list(monitor["Monitor"]),
+                "work_area":list(monitor["Work"]),
+                "virtual_desktop_xywh":[wa.GetSystemMetrics(i) for i in (76,77,78,79)]}
+
+    def home_pointer_attempt(self,el,event):
+        import win32api as wa
+        from pywinauto import mouse
+        _,requested=self.element_surface(el)
+        event["monitor_geometry"]=self.monitor_geometry()
+        try:
+            event["requested_point_on_monitor"]=bool(wa.MonitorFromPoint(requested,0))
+        except Exception:
+            event["requested_point_on_monitor"]=False
+        # Windows may clamp an off-screen SetCursorPos to the real monitor.
+        # Full HWND WGC and UIA can misleadingly include that off-screen region.
+        # Record the physical cursor, and don't click a different control.
+        try:
+            wa.SetCursorPos(requested)
+        except Exception as e:
+            event["cursor_move_error"]=type(e).__name__
+        time.sleep(.18)
+        actual=wa.GetCursorPos()
+        event["actual_cursor_after_move"]=list(actual)
+        event["cursor_clamped"]=tuple(requested)!=tuple(actual)
+        box=el.rectangle()
+        inside=box.left<=actual[0]<box.right and box.top<=actual[1]<box.bottom
+        event["actual_cursor_inside_target"]=inside
+        self.foreground()
+        owner=ancestor(self.wg.WindowFromPoint(actual))
+        if not inside or not self.app_surface(owner):
+            event["pointer_result"]="physical cursor cannot reach the requested control; no other control clicked"
+            return False
+        if not el.is_enabled():
+            raise Blocked("Home edit control not enabled")
+        mouse.click(coords=actual)
+        event["actual_cursor_after_click"]=list(wa.GetCursorPos())
+        time.sleep(.38)
+        return True
+
     def home_edit_action(self,before,expected,row_,out,entering):
         label="enter" if entering else "exit"
         el=self.find(before,15)
         event=self.click_diagnostics(el)
         row_.setdefault("edit_interactions",{})[label]=event
-        self.mouse_element(el,before)
-        try:
-            self.marker(expected,5)
-            event["input_method"]="physical-pointer"
-            return
-        except NoControl:
-            event["pointer_result"]="requested edit state was not observed after actual click"
+        if self.home_pointer_attempt(el,event):
+            try:
+                self.marker(expected,5)
+                event["input_method"]="physical-pointer"
+                return
+            except NoControl:
+                event["pointer_result"]="requested edit state was not observed after actual click"
         try:
             proof=self.capture(out/("diagnostic-home-edit-"+label+"-mouse.png"),require_distinct=False)
             event["pointer_attempt_image"]=proof
@@ -327,8 +370,37 @@ class Desktop:
         return {"failed_row":fixture_id,"failure_reason":"signed-out account guard (no game/client install)",
                 "positive_markers":["copy diagnostics","no-account failure message"],"doctor_entry_visible":False}
 
+    def wait_startup_toast(self):
+        import win32api as wa
+        self.foreground()
+        r=self.root.rectangle()
+        safe=(r.left+100,r.top+20)
+        if not self.app_surface(ancestor(self.wg.WindowFromPoint(safe))):
+            raise Blocked("Cannot park the pointer on the launcher header")
+        wa.SetCursorPos(safe)
+        actual=wa.GetCursorPos()
+        if not self.app_surface(ancestor(self.wg.WindowFromPoint(actual))):
+            raise Blocked("Physical cursor could not reach launcher header")
+        # Keep the original first-run notification screenshot. The second Home
+        # evidence waits for the normal informational toast timer; no editing
+        # pixels or changing persisted preferences / notification history.
+        deadline=time.monotonic()+18
+        time.sleep(6.8)
+        while time.monotonic()<deadline:
+            try:
+                self.find("@Button:关闭通知",1)
+            except NoControl:
+                time.sleep(.7)
+                try: self.find("@Button:关闭通知",1)
+                except NoControl: return
+            time.sleep(.4)
+        raise Blocked("Startup notification has not automatically dismissed")
+
     def click(self, query):
         self.foreground()
+        if query=="WAIT_STARTUP_TOAST":
+            self.wait_startup_toast()
+            return
         if query=="DISABLE_UPDATE_CHECK":
             checkbox=self.find("@CheckBox:自动检查更新",20)
             value=checkbox.element_info.element.GetCurrentPropertyValue(30086)
@@ -510,40 +582,48 @@ def wait_onboarding():
     raise Blocked("Normal onboarding finish marker not reached")
 
 
-SKIN_READY = "3D 预览已就绪"
 SKIN_STATIC = "3D 预览不可用 · 本地皮肤头像（静态）"
 SKIN_ERROR = "3D 预览加载失败"
+SKIN_SHOWN_TRACE = "[SkinViewer3D] Showing skin view"
+SKIN_RENDER_TRACE = "[SkinViewer3D] 实际皮肤 3D 渲染完成"
 SKIN_STATIC_RENDER_TRACE = "[SkinViewer3D] 已显示实际本地皮肤静态头像（非交互 3D）"
 
 
-def wait_skin_preview(ui, trace):
-    # The explicit error may precede the asynchronous static-head render.
-    # UIA can discover an opacity-zero caption before a valid PNG is painted;
-    # require the actual production PreviewRendered trace AND the caption.
+def skin_trace_since(trace, offset):
+    try:
+        with trace.open("rb") as f:
+            f.seek(offset)
+            return f.read(524288).decode("utf8", errors="replace").split(SKIN_SHOWN_TRACE, 1)[1]
+    except (OSError, IndexError):
+        return ""
+
+
+def wait_skin_preview(ui, trace, offset):
+    # The successful request-correlated JS skin ACK is logged by production
+    # after the actual render. The ready TextBlock can be collapsed/occluded
+    # by the WebView UIA subtree. Never depend on finding a stale ready label.
+    # Read ONLY new route-scoped records after Showing skin view.
     deadline = time.monotonic() + 35
     error_deadline = None
     while time.monotonic() < min(deadline, error_deadline or deadline):
-        try:
-            el = ui.find(SKIN_READY + "|" + SKIN_STATIC + "|" + SKIN_ERROR, 1.5)
-        except NoControl:
-            continue
-        label = el.element_info.name
-        if label == SKIN_READY:
-            return dict(skin_preview_mode="interactive-3D")
-        if error_deadline is None:
-            error_deadline = time.monotonic() + 10
-        if label == SKIN_STATIC:
-            try:
-                rendered = SKIN_STATIC_RENDER_TRACE in trace.read_text(encoding="utf8", errors="replace")[-524288:]
-            except OSError:
-                rendered = False
-            if rendered:
-                return dict(skin_preview_mode="static-head-fallback", static_head_render_trace=True,
-                            limitation="Actual local static skin avatar rendered; interactive WebGL/3D unavailable.")
+        ui.foreground()
+        current = skin_trace_since(trace, offset)
+        if SKIN_RENDER_TRACE in current:
+            return dict(skin_preview_mode="interactive-3D", actual_skin_render_trace=True)
+        if SKIN_STATIC_RENDER_TRACE in current:
+            ui.marker(SKIN_STATIC, 10)
+            return dict(skin_preview_mode="static-head-fallback", static_head_render_trace=True,
+                        limitation="Actual local static skin avatar rendered; interactive WebGL/3D unavailable.")
+        if "[SkinViewer3D] 3D 预览不可用：" in current or "[SkinViewer3D] 皮肤未完成 3D 渲染：" in current:
+            if error_deadline is None:
+                error_deadline = time.monotonic() + 10
         time.sleep(.3)
-    # No rendered avatar is explicitly a renderer failure, not a successful page or 2D preview.
-    ui.marker(SKIN_ERROR, 3)
-    return dict(skin_preview_mode="error")
+    # Capture this actual page even if its renderer reports an error or never
+    # acknowledges. The report stays blocked, and other routes still run.
+    current = skin_trace_since(trace, offset)
+    error_reported = "[SkinViewer3D] 3D 预览不可用：" in current or "[SkinViewer3D] 皮肤未完成 3D 渲染：" in current
+    return dict(skin_preview_mode="error", renderer_error_trace=error_reported,
+                limitation="No actual skin render acknowledgement; interactive 3D not verified.")
 
 
 def main():
@@ -614,6 +694,7 @@ def main():
         ui = Desktop(full_window(proc,report))
         report["windows_build"] = sys.getwindowsversion().build
         report["window_dpi"] = ctypes.windll.user32.GetDpiForWindow(wintypes.HWND(ui.h))
+        report["monitor_geometry"] = ui.monitor_geometry()
         for row_, (phase, slug, clicks, marker, after) in zip(rows, candidate_routes):
             try:
                 if proc.poll() is not None:
@@ -626,6 +707,9 @@ def main():
                     except NoControl:
                         row_.update(status="prerequisite-absent", reason=reason)
                         continue
+                if slug=="account-offline-skin":
+                    trace=Path(os.environ["LOCALAPPDATA"])/"MeowLauncher.WinUI"/"trace.log"
+                    trace_offset=trace.stat().st_size if trace.is_file() else 0
                 for click in clicks:
                     if slug=="home-edit":
                         ui.home_edit_action(click,marker,row_,a.out,True)
@@ -655,8 +739,7 @@ def main():
                             raise Blocked("Public Beta OOBE automatic update setting was not saved off")
                         report["public_beta_version_observed"]=expected_version
                 if slug=="account-offline-skin":
-                    trace=Path(os.environ["LOCALAPPDATA"])/"MeowLauncher.WinUI"/"trace.log"
-                    row_.update(wait_skin_preview(ui,trace))
+                    row_.update(wait_skin_preview(ui,trace,trace_offset))
                 if slug=="get-online" and report["network"]!="offline":
                     # Normal visible source control; use the public official
                     # provider rather than assuming the default mirror responds.
@@ -683,6 +766,8 @@ def main():
                     ui.restore_home()
                 elif after:
                     ui.click(after)
+                    if slug=="account-offline-skin":
+                        ui.marker("皮肤与披风&&MeowGuest")
                 if row_.get("skin_preview_mode") in {"error", "static-head-fallback"}:
                     row_.update(status="blocked",reason="Skin page reached; " + row_.get("limitation","3D preview explicitly reports load failure; interactive 3D not verified."))
 

@@ -749,26 +749,26 @@ public sealed partial class MainWindow : Window
         var designHeight = _preferences.AutoWindowSize
             ? adaptiveHeight
             : _preferences.WindowHeight >= MinDesignHeight ? _preferences.WindowHeight : DefaultDesignHeight;
-        _lastRasterScale = GetDpiForWindow(hwnd) / 96.0;
         // 设计尺寸指的是**客户区**（布局用的 DIP 宽高）；外框 = 客户区 + 系统边框，边框大小要实测，
         // 不能拿「设计 × DPI」直接当外框（以前这样做，150% 缩放下客户区只有 1111 DIP，低于 1120 的下限）。
-        var width = (int)Math.Round(designWidth * scale);
-        var height = (int)Math.Round(designHeight * scale);
-        AppWindow.MoveAndResize(new RectInt32(area.X, area.Y, width, height));      // 先落到目标显示器，边框才按它的 DPI 算
-        var (frameW, frameH) = ClientFrameDelta();
-        width = Math.Min(width, area.Width - frameW);                               // 屏幕放不下就压到可用区，保持客户区口径
-        height = Math.Min(height, area.Height - frameH);
-        AppWindow.Resize(new SizeInt32(width + frameW, height + frameH));      // 外框 = 客户区 + 实测边框（ResizeClient 在自绘标题栏下高度口径不同，不用）
+        // First move onto the chosen display, capped even before we know its non-client frame.
+        var initial = WindowSizing.Fit(designWidth, designHeight, MinDesignWidth, MinDesignHeight,
+            scale, 0, 0, area.Width, area.Height);
+        AppWindow.MoveAndResize(new RectInt32(area.X, area.Y, initial.Width, initial.Height));
+        scale = SizeScale();
+        if (_preferences.AutoWindowSize)
+            (designWidth, designHeight) = ComputeAdaptiveDesignSize(scale, area);
+        _lastRasterScale = GetDpiForWindow(hwnd) / 96.0;
+        var fitted = FitWindow(designWidth, designHeight, scale, area);
+        // Set the capped presenter minimum BEFORE the final resize. Setting
+        // a 1120-DIP minimum afterwards can force a correctly fitted window
+        // back outside a small display; those controls are then unreachable.
+        ApplyWindowMinimum(fitted);
+        AppWindow.Resize(new SizeInt32(fitted.Width, fitted.Height));
         var x = area.X + Math.Max(0, (area.Width - AppWindow.Size.Width) / 2);
         var y = area.Y + Math.Max(0, (area.Height - AppWindow.Size.Height) / 2);
         AppWindow.Move(new PointInt32(x, y));
-
-        if (AppWindow.Presenter is OverlappedPresenter presenter)
-        {
-            // PreferredMinimum* 是外框尺寸：客户区下限 + 边框
-            presenter.PreferredMinimumWidth = (int)Math.Round(MinDesignWidth * scale) + frameW;
-            presenter.PreferredMinimumHeight = (int)Math.Round(MinDesignHeight * scale) + frameH;
-        }
+        App.Trace($"Window fit: work={area.Width}x{area.Height}, outer={AppWindow.Size.Width}x{AppWindow.Size.Height}, minimum={fitted.MinimumWidth}x{fitted.MinimumHeight}");
 
         if (AppWindow.Presenter is OverlappedPresenter presenterRef)
         {
@@ -1542,13 +1542,6 @@ public sealed partial class MainWindow : Window
         ApplyTitleBarHeight();
         try
         {
-            var scale = SizeScale();
-            var (frameW, frameH) = ClientFrameDelta();
-            if (AppWindow.Presenter is OverlappedPresenter p)
-            {
-                p.PreferredMinimumWidth = (int)Math.Round(MinDesignWidth * scale) + frameW;
-                p.PreferredMinimumHeight = (int)Math.Round(MinDesignHeight * scale) + frameH;
-            }
             if (_preferences.AutoWindowSize) ApplyAdaptiveWindowSize();
             else ApplyWindowSize(_preferences.WindowWidth >= MinDesignWidth ? _preferences.WindowWidth : DefaultDesignWidth,
                 _preferences.WindowHeight >= MinDesignHeight ? _preferences.WindowHeight : DefaultDesignHeight, persist: false);
@@ -1556,6 +1549,22 @@ public sealed partial class MainWindow : Window
             UpdateIslandPassthrough();
         }
         catch (Exception ex) { App.Trace("ApplyDpiMode: " + ex.GetType().Name); }
+    }
+
+    private FittedWindow FitWindow(int designWidth, int designHeight, double scale, RectInt32 area)
+    {
+        var (frameW, frameH) = ClientFrameDelta();
+        return WindowSizing.Fit(designWidth, designHeight, MinDesignWidth, MinDesignHeight,
+            scale, frameW, frameH, area.Width, area.Height);
+    }
+
+    private void ApplyWindowMinimum(FittedWindow fitted)
+    {
+        if (AppWindow.Presenter is not OverlappedPresenter presenter) return;
+        if (presenter.PreferredMinimumWidth != fitted.MinimumWidth)
+            presenter.PreferredMinimumWidth = fitted.MinimumWidth;
+        if (presenter.PreferredMinimumHeight != fitted.MinimumHeight)
+            presenter.PreferredMinimumHeight = fitted.MinimumHeight;
     }
 
     /// <summary>系统边框占的物理像素（外框 − 客户区）。</summary>
@@ -2544,20 +2553,18 @@ public sealed partial class MainWindow : Window
 		{
 			double dpi = (double)GetDpiForWindow(WindowHandle) / 96.0;
 			double num = SizeScale();
-			RectInt32 workArea = DisplayArea.Primary.WorkArea;
-			(int Width, int Height) tuple = ComputeAdaptiveDesignSize(num, workArea);
-			int item = tuple.Width;
-			int item2 = tuple.Height;
-			int num2 = Math.Min((int)((double)item * num), workArea.Width - 24);
-			int num3 = Math.Min((int)((double)item2 * num), workArea.Height - 24);
-			PointInt32 position = base.AppWindow.Position;
-			SizeInt32 size = base.AppWindow.Size;
-			double num4 = (double)position.X + (double)size.Width / 2.0;
-			double num5 = (double)position.Y + (double)size.Height / 2.0;
-			int x = (int)Math.Round(num4 - (double)num2 / 2.0);
-			int y = (int)Math.Round(num5 - (double)num3 / 2.0);
-			_lastRasterScale = dpi;
-			base.AppWindow.MoveAndResize(new RectInt32(x, y, num2, num3));
+            var workArea = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
+            var (designWidth, designHeight) = ComputeAdaptiveDesignSize(num, workArea);
+            var fitted = FitWindow(designWidth, designHeight, num, workArea);
+            var position = AppWindow.Position;
+            var size = AppWindow.Size;
+            var x = (int)Math.Round(position.X + (size.Width - fitted.Width) / 2.0);
+            var y = (int)Math.Round(position.Y + (size.Height - fitted.Height) / 2.0);
+            x = WindowSizing.ClampStart(x, workArea.X, workArea.Width, fitted.Width);
+            y = WindowSizing.ClampStart(y, workArea.Y, workArea.Height, fitted.Height);
+            _lastRasterScale = dpi;
+            ApplyWindowMinimum(fitted);
+            AppWindow.MoveAndResize(new RectInt32(x, y, fitted.Width, fitted.Height));
 		}
 		catch
 		{
@@ -2665,10 +2672,9 @@ public sealed partial class MainWindow : Window
 		int num2 = Math.Max(760, designHeight);
 		double num3 = SizeScale();
 		RectInt32 workArea = DisplayArea.GetFromWindowId(base.AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
-		var (frameW, frameH) = ClientFrameDelta();
-		int num4 = Math.Min((int)Math.Round((double)num * num3), workArea.Width - frameW);
-		int num5 = Math.Min((int)Math.Round((double)num2 * num3), workArea.Height - frameH);
-		base.AppWindow.Resize(new SizeInt32(num4 + frameW, num5 + frameH));
+        var fitted = FitWindow(num, num2, num3, workArea);
+        ApplyWindowMinimum(fitted);
+        AppWindow.Resize(new SizeInt32(fitted.Width, fitted.Height));
 		base.AppWindow.Move(new PointInt32(workArea.X + Math.Max(0, (workArea.Width - base.AppWindow.Size.Width) / 2), workArea.Y + Math.Max(0, (workArea.Height - base.AppWindow.Size.Height) / 2)));
 		_preferences.WindowWidth = num;
 		_preferences.WindowHeight = num2;

@@ -75,6 +75,9 @@ jobs:
         name: Check Home widget layout
         run: dotnet run --project tools/home-widget-layout-test
       - if: ${{ !cancelled() }}
+        name: Check actual monitor-aware window sizing
+        run: dotnet run --project tools/window-sizing-test
+      - if: ${{ !cancelled() }}
         name: Check native 2D skin pixel composition
         run: dotnet run --project tools/skin-front-test
       - if: ${{ !cancelled() }}

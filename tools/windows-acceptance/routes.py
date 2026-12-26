@@ -128,11 +128,14 @@ def public_beta_routes():
         if slug=="account":
             # Deliberately fail a real launch on the non-executable fixture while
             # still signed out. Backend rejects absent auth before core/game repair.
-            for item in fixtures:
-                output.append(item)
-                if item[1]=="fixture-version-details":
-                    output.append(row("public-doctor-gate","public-failed-launch-doctor-absent",
-                                      "#NavAccount;ASSERT_SIGNED_OUT;#NavInstance;打开全部实例;"+INSTANCE+";启动该版本;OPEN_FAILED_TASK",
-                                      INSTANCE+"&&复制诊断信息","关闭任务与通知"))
+            output.extend(fixtures)
+            # LaunchInstanceAsync navigates Home, so do not place this action
+            # between the dependent fixture detail/rename/archive dialogs.
+            output.append(row("public-doctor-gate","public-failed-launch-doctor-absent",
+                              "#NavAccount;ASSERT_SIGNED_OUT;#NavInstance;打开全部实例;"+INSTANCE+";#DetailLaunch|@Button:启动游戏|@Button:启动该版本;OPEN_FAILED_TASK",
+                              INSTANCE+"&&复制诊断信息","关闭任务与通知"))
         output.append((phase,slug,clicks,mark,after))
+        if slug=="home":
+            output.append(row("home", "home-clean", "WAIT_STARTUP_TOAST",
+                              "切换到组件板|切换到继续玩"))
     return output
