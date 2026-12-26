@@ -26,21 +26,30 @@ jobs:
           python-version: "3.12"
       - name: Build WinUI and bundled components
         run: dotnet build MeowLauncher.WinUI/MeowLauncher.WinUI.csproj -c Debug -p:Platform=x64
-      - name: Check backend
+      - if: ${{ !cancelled() }}
+        name: Check backend
         run: python -m unittest discover -s tools -p "test_*.py"
-      - name: Check Meow Doctor
+      - if: ${{ !cancelled() }}
+        name: Check Meow Doctor
         run: python tools/doctor_selftest.py
-      - name: Check Horizon
+      - if: ${{ !cancelled() }}
+        name: Check Horizon
         run: python tools/horizon_selftest.py
-      - name: Check game launch
+      - if: ${{ !cancelled() }}
+        name: Check game launch
         run: python tools/launch_cache_selftest.py
-      - name: Check install progress
+      - if: ${{ !cancelled() }}
+        name: Check install progress
         run: python tools/install_progress_selftest.py
-      - name: Check game process tracking
+      - if: ${{ !cancelled() }}
+        name: Check game process tracking
         run: python tools/running_selftest.py
-      - name: Check downloader on loopback
+      - if: ${{ !cancelled() }}
+        name: Check downloader on loopback
         run: python tools/dl_selftest.py
-      - name: Check island selection
+      - if: ${{ !cancelled() }}
+        name: Check island selection
         run: dotnet run --project tools/island-selection-test
-      - name: Check portable updates
+      - if: ${{ !cancelled() }}
+        name: Check portable updates
         run: dotnet run --project tools/update-test
