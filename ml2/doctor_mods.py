@@ -21,6 +21,7 @@ class Manifest:
     ids: dict[str, str] = field(default_factory=dict)
     aliases: set[str] = field(default_factory=set)
     requires: dict[str, str] = field(default_factory=dict)
+    breaks: dict[str, str] = field(default_factory=dict)
     nested: list[str] = field(default_factory=list)
     server_only: bool = False
 
@@ -46,8 +47,9 @@ def _fabric(data):
     m.server_only = data.get("environment") == "server"
     m.aliases.update(_id(x) for x in data.get("provides", []))
     m.nested = [x["file"] for x in data.get("jars", [])]
-    for key, spec in data.get("depends", {}).items():
-        m.requires[_id(key)] = " || ".join(spec) if isinstance(spec, list) else str(spec)
+    for field_name, rules in (("depends", m.requires), ("breaks", m.breaks)):
+        for key, spec in data.get(field_name, {}).items():
+            rules[_id(key)] = " || ".join(spec) if isinstance(spec, list) else str(spec)
     return m
 
 
@@ -58,13 +60,15 @@ def _quilt(data):
     for alias in q.get("provides", []):
         m.aliases.add(_id(alias["id"] if isinstance(alias, dict) else alias))
     m.nested = q.get("jars", [])
-    for dep in q.get("depends", []):
-        if isinstance(dep, str):
-            m.requires[_id(dep)] = "*"
-        elif isinstance(dep, dict) and not (dep.get("optional") or dep.get("unless")):
-            spec = dep.get("versions", "*")
-            m.requires[_id(dep["id"])] = spec if isinstance(spec, str) else "*"
-        # Arrays represent alternatives, not a list of mandatory dependencies.
+    for field_name, rules in (("depends", m.requires), ("breaks", m.breaks)):
+        for dep in q.get(field_name, []):
+            if isinstance(dep, str):
+                rules[_id(dep)] = "*"
+            elif isinstance(dep, dict) and not (dep.get("optional") or dep.get("unless")):
+                spec = dep.get("versions", "*")
+                if isinstance(spec, str):
+                    rules[_id(dep["id"])] = spec
+            # Compound predicates may be conditional. Never assume they all apply.
     return m
 
 
@@ -76,7 +80,10 @@ def _forge(data, loader):
         for dep in data.get("dependencies", {}).get(key, []):
             if str(dep.get("side", "BOTH")).upper() == "SERVER":
                 continue
-            if dep.get("type") == "required" or dep.get("mandatory") is True:
+            kind = dep.get("type")
+            if kind == "incompatible":
+                m.breaks[_id(dep["modId"])] = str(dep.get("versionRange") or "*")
+            elif kind == "required" or dep.get("mandatory", loader == "NeoForge" and not kind) is True:
                 m.requires[_id(dep["modId"])] = str(dep.get("versionRange", ""))
     if not m.ids:
         raise ValueError("Empty mods table")
@@ -144,42 +151,59 @@ def _numeric(version):
     return None
 
 
+def _maven_range(actual, spec):
+    # A bare Maven version is a recommendation, not an exact requirement.
+    spec = spec.replace(" ", "")
+    exact = re.fullmatch(r"\[([\d.]+)\]", spec)
+    if exact and (expected := _numeric(exact[1])) is not None:
+        return actual == expected
+    interval = re.fullmatch(r"([\[(])([\d.]*),([\d.]*)([\])])", spec)
+    if not interval:
+        return None
+    left, lo, hi, right = interval.groups()
+    lower, upper = _numeric(lo), _numeric(hi)
+    if (lo and lower is None) or (hi and upper is None) or not (lo or hi):
+        return None
+    return ((not lo or (actual >= lower if left == "[" else actual > lower))
+            and (not hi or (actual <= upper if right == "]" else actual < upper)))
+
+
+def _fabric_term(actual, term):
+    if term == "*":
+        return True
+    wildcard = re.fullmatch(r"(\d{1,9}(?:\.\d{1,9}){0,2})\.[xX*]", term)
+    if wildcard:
+        prefix = tuple(map(int, wildcard[1].split(".")))
+        return actual[:len(prefix)] == prefix
+    match = re.fullmatch(r"(>=|<=|>|<|=)?([\d.]+)", term)
+    if not match or (expected := _numeric(match[2])) is None:
+        return None
+    return {">=": actual >= expected, "<=": actual <= expected,
+            ">": actual > expected, "<": actual < expected}.get(match[1], actual == expected)
+
+
 def _matches(version, spec, forge):
     """True / False / unknown. Do not guess for snapshots or unsupported predicates."""
+    if spec == "*":
+        return True
     actual = _numeric(version)
     if actual is None:
         return None
     if forge:
-        # A bare Maven version is a recommendation, not an exact requirement.
-        match = re.fullmatch(r"([\[(])([\d.]*),([\d.]*)([\])])", spec.replace(" ", ""))
-        if not match:
-            return None
-        left, lo, hi, right = match.groups()
-        if lo and _numeric(lo) is None or hi and _numeric(hi) is None:
-            return None
-        return ((not lo or (actual >= _numeric(lo) if left == "[" else actual > _numeric(lo)))
-                and (not hi or (actual <= _numeric(hi) if right == "]" else actual < _numeric(hi))))
-    if not spec.strip():
-        return None
+        return _maven_range(actual, spec)
+    unknown = False
     for clause in spec.split("||"):
-        if not clause.strip():
-            return None
-        valid = True
-        for term in clause.split():
-            if term == "*":
-                continue
-            match = re.fullmatch(r"(>=|<=|>|<|=)?([\d.]+)", term)
-            if not match or (expected := _numeric(match[2])) is None:
-                return None
-            valid &= {">=": actual >= expected, "<=": actual <= expected,
-                      ">": actual > expected, "<": actual < expected}.get(match[1], actual == expected)
-        if valid:
+        terms = [_fabric_term(actual, term) for term in clause.split()]
+        if not terms or None in terms:
+            unknown = True
+        elif all(terms):
             return True
-    return False
+    return None if unknown else False
 
 
 def _label(value):
-    return " ".join(value.split())[:120]
+    text = " ".join(value.split())[:120]
+    return "".join(c if c.isprintable() else "?" for c in text)
 
 
 def check_mods(folder: Path, loader: str, minecraft: str, loader_version: str, add):
@@ -242,10 +266,21 @@ def check_mods(folder: Path, loader: str, minecraft: str, loader_version: str, a
             add("duplicate_mod", f"{len(entries)} 个文件声明了 {key}", f"{names}。请核对后仅启用兼容的版本。")
 
     builtin = {"minecraft": minecraft, "java": "", "fabricloader": "", "quilt_loader": "",
-               "forge": "", "neoforge": "", "minecraftforge": "", "buildin": ""}
+               "forge": "", "neoforge": "", "minecraftforge": ""}
     if loader in _FORMATS:
         builtin[{"Fabric": "fabricloader", "Quilt": "quilt_loader"}.get(loader, loader.lower())] = loader_version
     for name, mod in active:
+        forge = mod.loader in ("Forge", "NeoForge")
+        # A hard incompatibility needs an actual match. Aliases and nested versions
+        # can be selected dynamically by the loader, so don't guess their versions.
+        for key, spec in mod.breaks.items():
+            entries = providers.get(key, [])
+            if len(entries) != 1 or key in mod.ids:
+                continue
+            other, version = entries[0]
+            if _matches(version, spec, forge) is True:
+                add("incompatible_mod", f"{name} 声明与 {key} {_label(spec)} 不兼容",
+                    f"检测到 {other}。请核对兼容版本，或仅启用其中一个。")
         for key, spec in mod.requires.items():
             if key in bundled:
                 continue
@@ -263,6 +298,6 @@ def check_mods(folder: Path, loader: str, minecraft: str, loader_version: str, a
                 add("missing_dependency", f"{name} 需要 {label}",
                     "未在已识别的 Mod 中找到此依赖。请核对整合包或补装匹配版本。")
                 continue
-            if _matches(version, spec, mod.loader in ("Forge", "NeoForge")) is False:
+            if _matches(version, spec, forge) is False:
                 add("version_mismatch", f"{name} 需要 {label}", f"检测到 {key} {version}，请检查版本兼容性。")
     return enabled, skipped

@@ -132,12 +132,41 @@ class Doctor(unittest.TestCase):
     def test_conservative_version_ranges(self):
         self.assertTrue(_matches("1.20", ">=1.20.0 <1.21", False))
         self.assertTrue(_matches("1.20", "1.19 || 1.20", False))
+        self.assertTrue(_matches("1.20.2", "1.20.x", False))
+        self.assertFalse(_matches("1.20", "1.21.*", False))
+        self.assertTrue(_matches("1.20", "[1.20]", True))
         self.assertFalse(_matches("1.20", "(1.20,)", True))
         self.assertTrue(_matches("1.20", "(,1.20]", True))
         self.assertFalse(_matches("1.21", "[1.20,1.21)", True))
-        for v, spec, forge in [("1", "^1", False), ("1", "1.2.x", False), ("1.0+dev", "2", False),
+        for v, spec, forge in [("1", "^1", False), ("1.0+dev", "2", False),
                                ("1", "2", True), ("1", "[1,2),[3,4)", True)]:
             self.assertIsNone(_matches(v, spec, forge))
+
+    def test_breaks_requires_a_positive_match(self):
+        self.jar("main.jar", fabric("main", breaks={"a": ">=2", "b": "1.x", "c": "*", "d": "^1"},
+                                    conflicts={"e": "*"}))
+        for key in "abde":
+            self.jar(f"{key}.jar", fabric(key))
+        self.jar("c.jar.disabled", fabric("c"))
+        self.assertEqual(self.codes(), ["incompatible_mod"])
+        self.assertIn("b.jar", self.report()["findings"][0]["advice"])
+
+    def test_neo_incompatible_vs_discouraged(self):
+        self.profile.write_text(json.dumps({"libraries": [{"name": "net.neoforged:neoforge:21.1.1"}]}))
+        toml = "META-INF/neoforge.mods.toml"
+        self.jar("other.jar", {toml: '[[mods]]\nmodId="other"\nversion="2.0"'})
+        self.jar("main.jar", {toml: """
+[[mods]]
+modId="main"
+[[dependencies.main]]
+modId="other"
+type="incompatible"
+versionRange="[2,3)"
+[[dependencies.main]]
+modId="unused"
+type="discouraged"
+"""})
+        self.assertEqual(self.codes(), ["incompatible_mod"])
 
     def test_forge_multiple_mods_and_client_side_only(self):
         self.profile.write_text(json.dumps({"libraries": [{"name": "net.minecraftforge:forge:1.20.1-47.2.0"}]}))

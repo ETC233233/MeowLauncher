@@ -25,7 +25,7 @@ python -X utf8 MeowLauncher.WinUI/Backend/sidecar.py --doctor '我的实例'
 
 - 遵循实例隔离设置。未隔离时多个实例共用游戏日志和 Mod。Horizon 按其实际启动目录检查。
 - 从可用的游戏日志、启动日志、崩溃报告中选最近的一份，读最多 1 MiB。Java 启动日志需有匹配游戏目录的启动标记。复制的摘要包含 Mod 文件名、依赖和建议，不含原始日志。
-- 识别 Fabric、Quilt、Forge、NeoForge 的常见必需依赖，检查简单数字版本比较和 Maven 单区间。复杂条件、兼容桥、动态注入、旧格式及过大或损坏的内嵌依赖可能导致漏报或误报。以加载器实际结果为准。
+- 识别 Fabric、Quilt、Forge、NeoForge 的常见必需依赖，以及 Fabric / Quilt 的 `breaks` 和 NeoForge 的 `incompatible` 声明。检查简单数字版本、末尾通配符和 Maven 单区间。复杂条件、兼容桥、动态注入、旧格式及过大或损坏的内嵌依赖可能导致漏报或误报。以加载器实际结果为准。
 - 返回的 `total` 是线索总数，`findings` 最多列出 100 条。`skipped` 是未完整识别的已启用 JAR 数。没有命中规则也不能保证游戏能启动。
 
 构建、截图、发版用的本机脚本（`guard.py`、`shot_page.py`、`meowlock.py`、`prefs_guard.py`、`promote.ps1` 等）写死了本机路径与流程，不随仓库发布，见 `.gitignore`。
