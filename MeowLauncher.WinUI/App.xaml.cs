@@ -19,6 +19,7 @@ public partial class App : Application
 
     public App()
     {
+        Trace("App bootstrap: constructor entered");
         PrepareWebView2UserDataFolder();
         UnhandledException += (_, e) =>
         {
@@ -34,6 +35,7 @@ public partial class App : Application
             e.SetObserved();
         };
         InitializeComponent();
+        Trace("App bootstrap: InitializeComponent complete");
     }
 
     /// <summary>
@@ -99,14 +101,17 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        Trace("App bootstrap: OnLaunched entered");
         StartupTimeline.Mark("OnLaunched 开始");
         // 资源管理器的「打开方式」把文件路径作为独立的命令行参数传入。
         var packs = Environment.GetCommandLineArgs().Skip(1)
             .Where(path => Path.GetExtension(path).Equals(".mrpack", StringComparison.OrdinalIgnoreCase))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         MainWindow = new MainWindow(packs);
+        Trace("App bootstrap: MainWindow constructed");
         StartupTimeline.Mark("MainWindow 构造完成");
         MainWindow.Activate();
+        Trace("App bootstrap: window activated");
         StartupTimeline.Mark("窗口已激活");
         _ = SkinRenderView.PrewarmAsync();
 

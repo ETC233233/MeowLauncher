@@ -10,8 +10,10 @@ import subprocess
 import sys
 import time
 from ctypes import wintypes
+from datetime import datetime, timezone
 
 from routes import gates, routes, scope
+from startup_diagnostics import snapshot
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -50,33 +52,61 @@ def guard():
         raise Blocked("Runner has no interactive session (session 0)")
     user = ctypes.windll.user32
     user.OpenInputDesktop.restype = wintypes.HANDLE
-    handle = user.OpenInputDesktop(0, False, 0x0100)  # DESKTOP_SWITCHDESKTOP
+    user.GetThreadDesktop.restype = wintypes.HANDLE
+    handle = user.OpenInputDesktop(0, False, 0x0101)  # DESKTOP_READOBJECTS | DESKTOP_SWITCHDESKTOP
     if not handle:
         raise Blocked("No unlocked input desktop")
     try:
+        def desktop_name(h):
+            buf=ctypes.create_unicode_buffer(256)
+            needed=wintypes.DWORD()
+            if not user.GetUserObjectInformationW(wintypes.HANDLE(h),2,buf,ctypes.sizeof(buf),ctypes.byref(needed)):
+                raise Blocked("Cannot confirm active desktop")
+            return buf.value
+        thread=user.GetThreadDesktop(ctypes.windll.kernel32.GetCurrentThreadId())
+        if not thread or desktop_name(thread) != desktop_name(handle):
+            raise Blocked("Runner thread is not attached to the input desktop")
         if not user.SwitchDesktop(wintypes.HANDLE(handle)):
             raise Blocked("Input desktop is locked or unavailable")
     finally:
         user.CloseDesktop(wintypes.HANDLE(handle))
+    return dict(session_id=flags.value, input_desktop_confirmed=True, windows_build=sys.getwindowsversion().build)
 
 
-def full_window(pid):
+def ancestor(hwnd):
+    api=ctypes.windll.user32.GetAncestor
+    api.restype=wintypes.HWND
+    return api(wintypes.HWND(hwnd),2)
+
+
+def full_window(proc, report):
     import win32gui as wg
     import win32process as wp
-    end = time.monotonic() + 55
+    end = time.monotonic() + 75
     while time.monotonic() < end:
-        matches = []
+        if proc.poll() is not None:
+            raise Blocked(f"Launcher exited before showing a window: 0x{proc.returncode & 0xFFFFFFFF:08x}")
+        matches, owned = [], []
         def visit(h, _):
-            if wg.IsWindowVisible(h) and wp.GetWindowThreadProcessId(h)[1] == pid and wg.GetWindow(h, 4) == 0:
-                l, t, r, b = wg.GetClientRect(h)
-                if r - l >= 480 and b - t >= 320:
-                    matches.append(h)
+            if wp.GetWindowThreadProcessId(h)[1] != proc.pid:
+                return True
+            try:
+                l,t,r,b=wg.GetClientRect(h)
+                cls=wg.GetClassName(h)
+                visible=bool(wg.IsWindowVisible(h))
+                root=ancestor(h)==h
+                owned.append(dict(class_name=cls[:120],visible=visible,extent=[r-l,b-t],root=root))
+                if visible and root and r-l>=480 and b-t>=320:
+                    matches.append((cls=="WinUIDesktopWin32WindowClass",(r-l)*(b-t),h))
+            except Exception:
+                pass  # The process can close a helper HWND during enumeration.
             return True
-        wg.EnumWindows(visit, None)
+        wg.EnumWindows(visit,None)
+        report["own_windows_last_observed"]=owned[:20]
         if matches:
-            return matches[0]
+            return max(matches)[2]
         time.sleep(.3)
-    raise Blocked("No usable launcher window appeared")
+    raise Blocked("Launcher process alive but no usable window on confirmed input desktop")
 
 
 class Desktop:
@@ -144,7 +174,7 @@ class Desktop:
             raise Blocked("Disabled control: " + query)
         r = el.rectangle()
         x, y = (r.left + r.right) // 2, (r.top + r.bottom) // 2
-        if self.wg.GetAncestor(self.wg.WindowFromPoint((x, y)), 2) != self.h:
+        if ancestor(self.wg.WindowFromPoint((x, y))) != self.h:
             raise Blocked("Click target is outside launcher's unobscured window: " + query)
         from pywinauto import mouse
         mouse.click(coords=(x, y))
@@ -235,9 +265,10 @@ def main():
                   inventory={key:dict(phases=phases, not_covered=gap) for key,(phases,gap) in scope.items()},
                   capture="Windows Graphics Capture(HWND) or PrintWindow(client only); visible UI Automation + foreground mouse input", routes=rows)
     proc = None
+    launched_at = None
     try:
         write_report(a.out, report)
-        guard()
+        report["desktop"] = guard()
         exe = a.exe.resolve(strict=True)
         if not exe.is_relative_to(Path(os.environ["RUNNER_TEMP"]).resolve()) or exe.name != "MeowLauncher.WinUI.exe":
             raise Blocked("Executable must be from the disposable candidate output")
@@ -250,13 +281,21 @@ def main():
                      "TEMP","TMP","COMSPEC","PROCESSOR_ARCHITECTURE","NUMBER_OF_PROCESSORS","PUBLIC","DOTNET_ROOT"}
         env = {k:v for k,v in os.environ.items() if k.upper() in permitted}
         env.update(MEOW_TEST_OFFLINE="1", MEOW_PYTHON=sys.executable, PYTHONUTF8="1",
+                   COREHOST_TRACE="1", COREHOST_TRACEFILE=str(Path(os.environ["RUNNER_TEMP"])/"meow-host.log"),
                    WEBVIEW2_USER_DATA_FOLDER=str(Path(os.environ["RUNNER_TEMP"]) / "meow-webview"),
                    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--force-renderer-accessibility")
         report["exe_sha256"] = sha(exe)
         report["app_dll_sha256"] = sha(exe.with_suffix(".dll"))
         ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+        report["publish_layout"]={name:(exe.parent/name).is_file() for name in
+            ("coreclr.dll","hostfxr.dll","Microsoft.UI.Xaml.dll","Microsoft.WindowsAppRuntime.Bootstrap.dll",
+             "MeowLauncher.WinUI.pri","MeowLauncher.WinUI.runtimeconfig.json","Assets/Onboarding/oobe.html","Backend/sidecar.py")}
+        launched_at = datetime.now(timezone.utc)
         proc = subprocess.Popen([str(exe)], cwd=exe.parent, env=env)
-        ui = Desktop(full_window(proc.pid))
+        child_session=wintypes.DWORD()
+        if not ctypes.windll.kernel32.ProcessIdToSessionId(proc.pid,ctypes.byref(child_session)) or child_session.value!=report["desktop"]["session_id"]:
+            raise Blocked("Launcher is not in the confirmed interactive session")
+        ui = Desktop(full_window(proc,report))
         report["windows_build"] = sys.getwindowsversion().build
         report["window_dpi"] = ctypes.windll.user32.GetDpiForWindow(wintypes.HWND(ui.h))
         failed_phase = None
@@ -293,9 +332,22 @@ def main():
     except Exception as e:
         report.update(status="blocked", reason=str(e) if isinstance(e, Blocked) else type(e).__name__)
     finally:
+        if proc is not None:
+            # Give WER a short chance to report the *test process* if it crashed.
+            if proc.poll() is not None:
+                time.sleep(3)
+            try:
+                report["startup_diagnostics"] = snapshot(proc, launched_at, exe, Path(env["COREHOST_TRACEFILE"]))
+            except Exception as e:
+                report["startup_diagnostics"] = {"unavailable":type(e).__name__}
+            print("Startup diagnostics:",json.dumps(report["startup_diagnostics"],ensure_ascii=False),flush=True)
+            print("Candidate layout and windows:",json.dumps({k:report.get(k) for k in ("desktop","publish_layout","own_windows_last_observed")}),flush=True)
         if proc is not None and proc.poll() is None:
             proc.terminate()
-            proc.wait(timeout=10)
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                report["cleanup"]="launcher termination timed out"
         write_report(a.out, report)
     print("WinUI acceptance:", report["status"], report.get("reason", ""), flush=True)
     return int(report["status"] != "captured-defined-routes")

@@ -3163,7 +3163,7 @@ def make_snapshot(with_status: bool = False) -> dict:
     st = load_settings(strict=True)
     gdir = game_dir(st)
     versions = scan_versions(gdir, st)
-    seen = {os.path.normcase(os.path.abspath(gdir))}
+    seen = {root_key(gdir)}
     try:
         configured_dirs = json.loads(os.environ.get("MEOW_MC_DIRS") or "null")
     except ValueError:
@@ -3172,13 +3172,13 @@ def make_snapshot(with_status: bool = False) -> dict:
         configured_dirs = st.get("mcDirs") or []
     for candidate in configured_dirs:
         other = Path(str(candidate))
-        key = os.path.normcase(os.path.abspath(other))
-        if key in seen or not other.is_dir():
-            continue
-        seen.add(key)
         try:
+            key = root_key(other)
+            if key in seen or not other.is_dir():
+                continue
+            seen.add(key)
             versions.extend(scan_versions(other, st))
-        except OSError:
+        except (OSError, RuntimeError, ValueError):
             continue
     selected = str(st.get("selected") or st.get("currentVersion") or "")
     usable = [v for v in versions if v["valid"] and not v["hidden"]]

@@ -47,6 +47,18 @@ class Lifecycle(unittest.TestCase):
         except OSError as exc:
             self.skipTest(f"Fixture symlink not permitted: {exc}")
 
+    def test_snapshot_deduplicates_alias_roots_but_not_distinct_instances(self):
+        self.profile("same")
+        self.profile("same", self.b)
+        alias = self.tmp / "alias"
+        self.symlink(alias, self.a, True)
+        env_roots = [str(self.a), str(alias), str(self.b)]
+        with patch.dict(os.environ, MEOW_MC_DIRS=json.dumps(env_roots)):
+            result = self.cli("--snapshot")
+        self.assertTrue(result["ok"], result)
+        self.assertCountEqual([(v["id"], Path(v["root"])) for v in result["versions"]],
+                              [("same", self.a), ("same", self.b)])
+
     def test_alias_root_legacy_keys_and_java_survive_rename(self):
         self.profile("old")
         alias = self.tmp / "alias"

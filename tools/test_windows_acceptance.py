@@ -11,6 +11,8 @@ from unittest.mock import patch
 HELPERS = Path(__file__).resolve().parent / "windows-acceptance"
 sys.path.insert(0, str(HELPERS))
 from capture import Blocked, guard
+from datetime import datetime, timezone
+from startup_diagnostics import summarize_event
 from gallery import stage
 from inventory import inventory
 from routes import routes
@@ -21,6 +23,20 @@ class EvidenceTests(unittest.TestCase):
         with patch.dict("os.environ", {"GITHUB_ACTIONS":"true", "RUNNER_ENVIRONMENT":"self-hosted"}, clear=True):
             with self.assertRaisesRegex(Blocked, "disposable"):
                 guard()
+
+    def test_startup_event_scoped_to_actual_candidate_pid_path_and_time(self):
+        exe = r"C:\test\MeowLauncher.WinUI.exe"
+        xml = f"""<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+          <System><EventID>1000</EventID><TimeCreated SystemTime="2026-12-25T12:00:10.000Z"/></System>
+          <EventData><Data Name="AppName">MeowLauncher.WinUI.exe</Data>
+            <Data Name="AppPath">{exe}</Data><Data Name="ProcessId">0x12a</Data>
+            <Data Name="ModuleName">KERNELBASE.dll</Data><Data Name="ExceptionCode">e0434352</Data>
+          </EventData></Event>"""
+        start=datetime(2026,12,25,12,0,0,tzinfo=timezone.utc)
+        self.assertEqual(summarize_event(xml,298,start,exe),dict(event=1000,faulting_module="KERNELBASE.dll",exception_code="e0434352"))
+        self.assertIsNone(summarize_event(xml,299,start,exe))
+        self.assertIsNone(summarize_event(xml,298,start,r"C:\other\MeowLauncher.WinUI.exe"))
+        self.assertIsNone(summarize_event(xml,298,start.replace(hour=13),exe))
 
     def test_route_names_unique_and_safe(self):
         self.assertEqual(len(routes), len({r[1] for r in routes}))
