@@ -1056,7 +1056,7 @@
                             <Grid ColumnSpacing="14" Padding="0,8">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                 <Border Width="44" Height="44" CornerRadius="12" Background="{ThemeResource AppChipBrush}">
-                                    <Image Source="ms-appx:///Assets/Icons/Packaged/Square44x44Logo.targetsize-256_altform-unplated.png" Stretch="Uniform" Margin="4" />
+                                    <Image Source="ms-appx:///Assets/Icons/Packaged/Square44x44Logo.png" Stretch="Uniform" Margin="4" />
                                 </Border>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                                     <TextBlock Text="MeowLauncher" FontSize="16" FontWeight="SemiBold" Foreground="{ThemeResource AppTextBrush}" />
