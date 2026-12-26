@@ -640,6 +640,7 @@ public sealed partial class BackendClient
             return new InstanceLaunchSettings(ok, mem, useGlobal, memAuto, javaPath, jvm, message,
                 isolation, isolated, isoDefault)
             {
+                IsolationFixed = root.TryGetProperty("isolationFixed", out var fixedDir) && fixedDir.ValueKind == JsonValueKind.True,
                 OverrideMem = root.TryGetProperty("overrideMem", out var localMem) ? localMem.GetInt32() : mem,
                 OverrideMemAuto = root.TryGetProperty("overrideMemAuto", out var localAuto) ? localAuto.GetBoolean() : !useGlobal && memAuto,
                 GlobalMem = root.TryGetProperty("globalMem", out var globalMem) ? globalMem.GetInt32() : mem,
@@ -1632,7 +1633,7 @@ public sealed partial class BackendClient
     {
         if (string.IsNullOrWhiteSpace(versionId))
             return new VerifyResult(false, "没有指定实例。", true, 0, 0, 0, 0, null);
-        var result = await RunAsync($"--verify-version \"{versionId}\"", TimeSpan.FromMinutes(2), gameDir: root, taskId: taskId);
+        var result = await RunAsync($"--verify-version \"{versionId}\"", TimeSpan.FromMinutes(3), gameDir: root, taskId: taskId);
         if (!result.Success)
             return new VerifyResult(false, result.Error, true, 0, 0, 0, 0, null);
         try
@@ -2450,6 +2451,7 @@ public sealed record InstanceLaunchSettings(bool Ok, int Mem, bool UseGlobal, bo
     string JavaPath, string Jvm, string Message, string Isolation = "follow", bool Isolated = false,
     string IsolationDefault = "auto")
 {
+    public bool IsolationFixed { get; init; }
     public int OverrideMem { get; init; } = 4096;
     public bool OverrideMemAuto { get; init; }
     public int GlobalMem { get; init; } = 4096;

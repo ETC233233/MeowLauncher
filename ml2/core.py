@@ -310,7 +310,9 @@ class Version:
         self.dir = self.mc / "versions" / vid
         self.json_path = self.dir / f"{vid}.json"
         self.raw = json.loads(self.json_path.read_text(encoding="utf-8"))
-        self.data = self._resolve(self.raw, 0)
+        # Horizon uses a prepared runtime. Its inheritsFrom identifies the game
+        # version for display, not a Java classpath or a required parent profile.
+        self.data = self.raw if isolation.is_horizon(self.mc, vid, self.raw) else self._resolve(self.raw, 0)
 
     def _resolve(self, data: dict, depth: int) -> dict:
         parent_id = data.get("inheritsFrom")
@@ -433,7 +435,7 @@ class Version:
 
         统一走 ml2.isolation，避免 core 与 net 两套判据不一致。
         """
-        return isolation.effective_isolated(self.mc, self.id)
+        return isolation.effective_isolated(self.mc, self.id, profile=self.raw)
 
     @property
     def has_mods(self) -> bool:

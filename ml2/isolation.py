@@ -1,6 +1,6 @@
 """版本隔离的单一出口。
 
-判据来源有两层：
+Horizon 的 Launch API 固定使用实例目录。其余实例的判据来源有两层：
 1. 用户在设置里显式指定（perInstance[vid].isolation = follow/on/off，
    全局 isolationDefault = auto/on/off）；
 2. 没有显式指定时，回落到自动探测（看版本目录里是否出现游戏自写文件）。
@@ -11,6 +11,7 @@ sidecar 启动时用 set_resolver() 注入读取设置的函数，core 与 net �
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Callable
 
@@ -33,8 +34,21 @@ def probe_isolated(mc_dir: Path | str, vid: str) -> bool:
     return any((d / name).exists() for name in PROBE_NAMES)
 
 
-def effective_isolated(mc_dir: Path | str, vid: str) -> bool:
-    """最终结论：显式设置优先，否则自动探测。"""
+def is_horizon(mc_dir: Path | str, vid: str, profile: dict | None = None) -> bool:
+    """Horizon always passes the version directory as --game-dir and --home."""
+    if profile is None:
+        path = Path(mc_dir) / "versions" / vid / f"{vid}.json"
+        try:
+            profile = json.loads(path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError, RecursionError):
+            return False
+    return isinstance(profile, dict) and str(profile.get("meowLoader") or "").lower() == "horizon"
+
+
+def effective_isolated(mc_dir: Path | str, vid: str, *, profile: dict | None = None) -> bool:
+    """先检查运行时约束，再应用显式设置和自动探测。"""
+    if is_horizon(mc_dir, vid, profile):
+        return True
     if _resolver is not None:
         try:
             decided = _resolver(Path(mc_dir), vid)

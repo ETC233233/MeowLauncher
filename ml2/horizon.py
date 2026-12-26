@@ -420,14 +420,20 @@ def write_instance(mc: Path, result_id: str, build: dict) -> Path:
     return target
 
 
-def launch(vid: str, mc: Path, version, acc: dict, *, on_ready=None) -> dict:
-    """用官方 Launch API 启动已安装实例；session 仅通过 stdin 传入，不落盘、不进命令行。"""
+def instance_build(version) -> dict:
+    """Resolve the pinned build only. A new nightly may use different prepared assets."""
     raw = getattr(version, "raw", {}) or {}
     info = raw.get("horizon") or {}
     key = str(info.get("buildKey") or "")
     if not key:
         raise RuntimeError("Horizon 实例配置缺少 buildKey，请重新安装。")
-    build = locate_build(key)
+    return locate_build(key)
+
+
+def launch(vid: str, mc: Path, version, acc: dict, *, on_ready=None) -> dict:
+    """用官方 Launch API 启动已安装实例；session 仅通过 stdin 传入，不落盘、不进命令行。"""
+    build = instance_build(version)
+    key = build["buildKey"]
     prepared = resources_dir(key)
     ok, msg = check(prepared, build["prepare"])
     if not ok:

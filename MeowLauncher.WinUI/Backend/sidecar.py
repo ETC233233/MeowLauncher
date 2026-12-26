@@ -1523,8 +1523,10 @@ def use_account(key: str) -> dict:
 
 
 def instance_launch_settings(vid: str) -> dict:
+    from ml2 import isolation
     st = load_settings()
     root = game_dir(st)
+    fixed = isolation.is_horizon(root, vid)
     rec = instance_record(st, vid, root)
     profile = resolve_launch_profile(st, vid, root)
     local = resolve_launch_profile(st, vid, root, use_global=False)
@@ -1543,9 +1545,10 @@ def instance_launch_settings(vid: str) -> dict:
         "globalJvm": defaults.jvm,
         "jvmAuto": local.jvm_auto,
         "globalJvmAuto": defaults.jvm_auto,
-        "isolation": str(rec.get("isolation") or "follow"),
+        "isolation": "on" if fixed else str(rec.get("isolation") or "follow"),
+        "isolationFixed": fixed,
         "isolationDefault": str(st.get("isolationDefault") or "auto"),
-        "isolated": bool(__import__("ml2.isolation", fromlist=["x"]).effective_isolated(root, vid)),
+        "isolated": fixed or isolation.effective_isolated(root, vid),
     }
 
 def set_instance_launch_settings(vid: str, data: dict) -> dict:
@@ -1564,10 +1567,15 @@ def set_instance_launch_settings(vid: str, data: dict) -> dict:
     jvm_auto = data.get("jvmAuto")
     jvm_auto = True if jvm_auto is None else bool(jvm_auto)
     from ml2 import isolation as _iso
-    previous_isolated = _iso.effective_isolated(root, vid)
     requested = str(data.get("isolation") or "follow").lower()
     if requested not in ("on", "off", "follow"):
         return {"ok": False, "message": "无效的版本隔离设置。"}
+    fixed = _iso.is_horizon(root, vid)
+    if fixed:
+        if requested == "off":
+            return {"ok": False, "message": "Horizon 固定使用实例目录，不能关闭版本隔离。"}
+        requested = "on"
+    previous_isolated = fixed or _iso.effective_isolated(root, vid)
     default = str(st.get("isolationDefault") or "auto").lower()
     next_isolated = (requested == "on") if requested != "follow" else (
         default == "on" if default in ("on", "off") else _iso.probe_isolated(root, vid))
@@ -1584,7 +1592,7 @@ def set_instance_launch_settings(vid: str, data: dict) -> dict:
         "memOffset": 0,
         "jvm": jvm,
         "jvmAuto": jvm_auto,
-        "isolation": str(data.get("isolation") or "follow").lower(),
+        "isolation": requested,
     })
     per[instance_key(root, vid)] = rec
     st["perInstance"] = per
@@ -2212,7 +2220,8 @@ def scan_versions(gdir: Path, st: dict) -> list[dict]:
                 loader, loader_version = pack_loader, str(pack.get("loaderVersion") or "")
         try:
             from ml2 import isolation as _iso_m
-            mods_dir = _iso_m.mods_dir_for(gdir, child.name)
+            isolated = _iso_m.effective_isolated(gdir, child.name, profile=meta)
+            mods_dir = (child if isolated else gdir) / "mods"
         except Exception:
             mods_dir = child / "mods"
         mods = len([x for x in mods_dir.iterdir() if x.suffix.lower() == ".jar"]) if mods_dir.is_dir() else 0
@@ -3578,6 +3587,13 @@ def verify_version(vid: str) -> dict:
         if not (mc / "versions" / vid / f"{vid}.json").exists():
             return {"ok": False, "message": f"找不到实例 {vid} 的版本文件。", "missing": 0}
         ver = core.Version(mc, vid)
+        if ver.loader == "Horizon":
+            from ml2 import horizon
+            build = horizon.instance_build(ver)
+            clean, detail = horizon.check(horizon.resources_dir(build["buildKey"]), build["prepare"])
+            return {"ok": True, "version": vid, "clean": clean, "missing": int(not clean),
+                    "message": "Horizon 资源完整。" if clean else "Horizon 资源需要重新准备。" + detail[:240],
+                    "samples": [] if clean else [{"kind": "horizon", "name": "Horizon 运行资源"}]}
         found = _version_file_gaps(ver)
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "message": f"检查失败：{type(exc).__name__}: {exc}", "missing": 0}
@@ -3602,6 +3618,36 @@ def verify_version(vid: str) -> dict:
             "samples": [{"kind": g["kind"], "name": g["name"]} for g in gaps[:12]]}
 
 
+def _repair_horizon(ver, stage) -> dict:
+    """Rebuild prepared resources for the installed build without replacing the instance."""
+    from ml2 import horizon, loaders, net
+    try:
+        stage(1, "检查 Horizon 构建与资源…")
+        build = horizon.instance_build(ver)
+        ready, _ = horizon.check(horizon.resources_dir(build["buildKey"]), build["prepare"])
+        if ready:
+            return {"ok": True, "downloaded": 0, "failed": 0, "message": "Horizon 资源已完整。"}
+
+        stage(5, "读取 Horizon 版本清单…")
+        manifest = loaders.horizon_manifest()
+        metadata = json.loads(manifest.read_bytes())
+        if metadata.get("id") != horizon.HORIZON_MC_VERSION:
+            raise RuntimeError("Horizon 版本清单与运行时不匹配。")
+        stage(10, "检查服务端文件…")
+        server = loaders.prefetch_horizon_server(ver.mc, metadata)
+        with net.preserve_asset_index(ver.mc, metadata):
+            stage(20, "检查并补全基础游戏文件…")
+            net.install_vanilla(ver.mc, metadata, preserve_profile=True)
+            stage(60, "重新准备 Horizon 资源…")
+            horizon.prepare(build, ver.mc, manifest, server,
+                            on_progress=lambda p: stage(60 + int(39 * p), "重新准备 Horizon 资源…"))
+        stage(100, "Horizon 资源已通过校验")
+        return {"ok": True, "failed": 0, "message": "已重新准备并校验 Horizon 资源。"}
+    except Exception as exc:
+        return {"ok": False, "failed": 1, "errorCode": "HORIZON-REPAIR",
+                "message": f"Horizon 资源修复未完成：{exc}"}
+
+
 def repair_version(vid: str, emit=None, *, checked=None) -> dict:
     """补齐实例缺失的客户端 jar / 库 / 资源。emit 走「百分比|文案」。"""
     root = Path(os.getcwd())
@@ -3619,6 +3665,8 @@ def repair_version(vid: str, emit=None, *, checked=None) -> dict:
     ver = checked["version"] if checked is not None else core.Version(mc, vid)
     if ver.mc != mc or ver.id != vid:
         return {"ok": False, "message": "游戏目录已变更，请重新启动。"}
+    if ver.loader == "Horizon":
+        return _repair_horizon(ver, stage)
     initial = checked["gaps"] if checked is not None else _version_file_gaps(ver)["gaps"]
     for gap in initial:
         if gap["kind"] == "asset-index":
