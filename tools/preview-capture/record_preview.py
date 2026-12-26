@@ -7,6 +7,7 @@ import argparse
 import ctypes
 import io
 import json
+import math
 import os
 from pathlib import Path
 import queue
@@ -22,7 +23,7 @@ from ctypes import wintypes
 
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS / "windows-acceptance"))
-from capture import Blocked, Desktop, full_window, guard, sha, wait_onboarding, wait_skin_preview, write_report
+from capture import Blocked, Desktop, ancestor, full_window, guard, sha, wait_onboarding, wait_skin_preview, write_report
 from routes import public_beta_routes
 
 SOURCE = "eac161d6dc776595c7df6227e1ac2589028a30ea"
@@ -219,46 +220,38 @@ def main():
                 row.update(status="blocked",reason=str(e) if isinstance(e,Blocked) else type(e).__name__)
             write_report(a.out,report)
 
-        def widgets():
-            ui.click("切换到组件板")
-            ui.marker("+切换到组件板",3)
-        clip("01-home-widgets",6,lambda: ui.marker("切换到组件板",5),widgets,
-             "Clean Home and real component-board transition")
+        # This pass records two continuous physical pointer interactions only.
+        # The recorder is still restricted to the original foreground launcher.
+        import win32api as api
+        import win32con as wc
+
+        def physical_point(point):
+            point=tuple(map(int,point))
+            if ui.foreground()!=ui.h or ancestor(ui.wg.WindowFromPoint(point))!=ui.h:
+                raise Blocked("Physical pointer target is not on the foreground launcher")
+            api.SetCursorPos(point)
+            return point
 
         def versions_setup():
             ui.click("#NavGet")
             ui.click("下载版本")
-            ui.find("#VersionList",35)
+            version_list=ui.find("#VersionList",35)
             ui.marker("正式版",5)
-        def version_detail():
-            ui.click("FIRST_LIST:VersionList")
-            ui.marker("开始下载并安装此版本",4)
-        clip("02-version-catalogue-detail",7,versions_setup,version_detail,
-             "Actual public Mojang catalogue and real version detail, no download clicked")
+            _,pt=ui.element_surface(version_list)
+            physical_point(pt)
+            return pt
 
-        def online_setup():
-            ui.click("#NavGet")
-            ui.click("在线资源")
-            ui.click("数据源：Modrinth")
-            ui.click("官方")
-            ui.click("分类：Mod")
-            ui.online_terminal()
-            ui.find("#ResultsList",12)
-        def project_detail():
-            ui.click("FIRST_LIST:ResultsList")
-            ui.marker("在浏览器打开项目页",5)
-        clip("03-public-modrinth-detail",8,online_setup,project_detail,
-             "Actual live official public Modrinth results and project detail, no install")
-
-        def settings_setup():
-            ui.click("#NavSettings")
-            ui.click("外观设置")
-            ui.marker("主题模式",8)
-        def game_settings():
-            ui.click("游戏与进程设置")
-            ui.marker("Java 管理…|Java 运行时",4)
-        clip("04-settings-transition",6,settings_setup,game_settings,
-             "Actual appearance and game/Java settings, no setting changes")
+        list_pt=[]
+        def prepare_list():
+            list_pt.append(versions_setup())
+        def scroll_list():
+            # Individual wheel notches use the normal native list scrolling.
+            for n in range(15):
+                physical_point(list_pt[0])
+                api.mouse_event(wc.MOUSEEVENTF_WHEEL,0,0,-120,0)
+                time.sleep(.215)
+        clip("07-actual-version-scroll",6,prepare_list,scroll_list,
+             "Foreground wheel scrolling the real public version list; no download or installation")
 
         def skin_setup():
             ui.click("#NavAccount")
@@ -275,8 +268,32 @@ def main():
             ui.marker("返回账户",10)
             # Account-created notice is transient; wait for its legitimate auto-dismiss.
             ui.wait_startup_toast()
-        clip("05-actual-local-skin",5,skin_setup,None,
-             "Actual default local Steve 3D renderer on disposable offline MeowGuest; no real account credentials")
+        def orbit_skin():
+            # The accepted HWND reference has a 1010x713 content capture; its
+            # rendered skin canvas spans normalized x=.46-.76 and y=.21-.66.
+            # Only aim within that known layout, after skin_setup's renderer ack.
+            rect=ui.root.rectangle()
+            w,h=rect.width(),rect.height()
+            if abs(w-1010)>30 or abs(h-713)>30:
+                raise Blocked("Unrecognized skin layout dimensions; no gesture sent")
+            def point(t):
+                # Smooth single left drag across the rendered player. No WebView
+                # injection, camera API, game assets or synthetic animation.
+                ease=(1-math.cos(math.pi*t))/2
+                return (round(rect.left+w*(.492+.235*ease)),
+                        round(rect.top+h*(.434-.047*math.sin(math.pi*t))))
+            physical_point(point(0))
+            api.mouse_event(wc.MOUSEEVENTF_LEFTDOWN,0,0,0,0)
+            try:
+                started=time.monotonic()
+                for i in range(1,121):
+                    t=i/120
+                    time.sleep(max(0,started+3.8*t-time.monotonic()))
+                    physical_point(point(t))
+            finally:
+                api.mouse_event(wc.MOUSEEVENTF_LEFTUP,0,0,0,0)
+        clip("06-actual-skin-orbit",6,skin_setup,orbit_skin,
+             "Continuous physical drag of the actual local Steve 3D preview; blank disposable offline profile")
         if proc.poll() is not None:
             raise Blocked("App exited before recorder cleanup")
         report["status"]="recorded" if all(x["status"]=="recorded" for x in report["clips"]) else "partial"
