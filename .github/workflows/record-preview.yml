@@ -1,0 +1,65 @@
+name: Capture accepted public Beta preview clips
+
+# Opt-in evidence branch only. Does not run on the product PR or publish a release.
+on:
+  push:
+    branches: ["acceptance-video/eac161d"]
+
+permissions:
+  contents: read
+
+jobs:
+  record:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      ACCEPTED_SHA: eac161d6dc776595c7df6227e1ac2589028a30ea
+      ACCEPTED_BETA_BUILD: 01226-23
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: tooling
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          path: candidate
+          ref: eac161d6dc776595c7df6227e1ac2589028a30ea
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 8.0.x
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Confirm exact accepted source and publish real public Beta (not promoted)
+        shell: pwsh
+        run: |
+          if ((git -C candidate rev-parse HEAD) -ne $env:ACCEPTED_SHA) { throw "Wrong source" }
+          dotnet publish candidate/MeowLauncher.WinUI/MeowLauncher.WinUI.csproj -c Release -p:Platform=x64 -r win-x64 -p:WindowsAppSDKSelfContained=true --self-contained true -p:MeowChannel=beta -p:MeowVersion=1.0.0 "-p:MeowBuildId=$env:ACCEPTED_BETA_BUILD" -o "$env:RUNNER_TEMP/candidate-ui"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Prepare capture dependencies
+        run: |
+          python -m pip install pywinauto==0.6.9 pywin32==311 pillow==11.3.0 comtypes==1.4.11 six==1.17.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Command ffmpeg -ErrorAction Stop
+          Get-Command ffprobe -ErrorAction Stop
+      - name: Build foreground HWND-only recorder
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
+          if not defined VSROOT exit /b 1
+          call "%VSROOT%\Common7\Tools\VsDevCmd.bat" -arch=x64
+          cl /nologo /std:c++20 /EHsc /permissive- /DUNICODE /D_UNICODE tooling\tools\preview-capture\record-window.cpp /Fe:"%RUNNER_TEMP%\meow-record-window.exe" /link windowsapp.lib d3d11.lib user32.lib
+      - name: Record real accepted Beta's public app surfaces (silent, no gameplay)
+        run: python tooling/tools/preview-capture/record_preview.py candidate "$env:RUNNER_TEMP/candidate-ui/MeowLauncher.WinUI.exe" "$env:RUNNER_TEMP/preview-clips"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: public-beta-preview-${{ env.ACCEPTED_SHA }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/preview-clips/*.mp4
+            ${{ runner.temp }}/preview-clips/report.json
