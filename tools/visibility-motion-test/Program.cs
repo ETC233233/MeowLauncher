@@ -1,0 +1,33 @@
+using System.Numerics;
+using MeowLauncher.WinUI.Controls;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Hosting;
+
+void Check(bool ok, string message) { if (!ok) throw new InvalidOperationException(message); Console.WriteLine("PASS " + message); }
+var collapsed = new FrameworkElement();
+Motion.AttachVisibility(collapsed, false);
+Motion.AttachVisibility(collapsed, true);
+Check(collapsed.AttachCalls == 0 && collapsed.StopCalls == 0 && collapsed.DetachCalls == 0, "unrooted or unvisited panel never touches native animation");
+collapsed.XamlRoot = new object();
+Motion.AttachVisibility(collapsed, false);
+Check(collapsed.DetachCalls == 0, "first section visit does not detach an unarmed panel");
+Motion.AttachVisibility(collapsed);
+Motion.AttachVisibility(collapsed);
+Check(collapsed.AttachCalls == 2 && collapsed.Show?.Animations.Count == 2 && collapsed.Hide?.Animations.Count == 1, "attach once; preserve show opacity/translation and hide opacity");
+collapsed.FailStop = true;
+collapsed.Opacity = 0;
+collapsed.Translation = new Vector3(0, 8, 0);
+Motion.AttachVisibility(collapsed, false);
+Motion.AttachVisibility(collapsed, false);
+Check(collapsed.DetachCalls == 2 && collapsed.StopCalls == 2 && collapsed.Show is null && collapsed.Hide is null, "detach registered groups once even if runtime refuses stop");
+Check(collapsed.Opacity == 1 && collapsed.Translation == Vector3.Zero, "failed stop cannot strand panel hidden or off-position");
+Motion.Enabled = false;
+Motion.AttachVisibility(collapsed);
+Check(collapsed.AttachCalls == 2, "respect system-disabled animations");
+Motion.Enabled = true;
+ElementCompositionPreview.FailHideAttach = true;
+Motion.AttachVisibility(collapsed);
+Check(collapsed.Show is null && collapsed.Hide is null && collapsed.Opacity == 1, "partial registration rolls back both groups");
+ElementCompositionPreview.FailHideAttach = false;
+Motion.AttachVisibility(collapsed);
+Check(collapsed.Show is not null && collapsed.Hide is not null, "can reattach after native registration failure");

@@ -22,12 +22,14 @@ using namespace winrt::Windows::Graphics::DirectX;
 using namespace winrt::Windows::Graphics::DirectX::Direct3D11;
 
 int wmain(int argc, wchar_t** argv) {
-    if (argc != 3) return 2;
+    if (argc != 4) return 2;
     HWND hwnd = reinterpret_cast<HWND>(wcstoull(argv[1], nullptr, 10));
-    DWORD owner = 0;
+    HWND active = reinterpret_cast<HWND>(wcstoull(argv[3], nullptr, 10));
+    DWORD owner = 0, activeOwner = 0;
     GetWindowThreadProcessId(hwnd, &owner);
+    GetWindowThreadProcessId(active, &activeOwner);
     if (!owner || owner != wcstoul(argv[2], nullptr, 10)
-        || !IsWindowVisible(hwnd) || GetForegroundWindow() != hwnd) return 3;
+        || activeOwner != owner || !IsWindowVisible(hwnd) || GetForegroundWindow() != active) return 3;
     try {
         init_apartment(apartment_type::multi_threaded);
         if (!GraphicsCaptureSession::IsSupported()) return 4;
@@ -44,7 +46,7 @@ int wmain(int argc, wchar_t** argv) {
         GraphicsCaptureItem item{nullptr};
         check_hresult(factory->CreateForWindow(hwnd, guid_of<GraphicsCaptureItem>(), put_abi(item)));
         auto size = item.Size();
-        if (size.Width < 320 || size.Height < 320 || size.Width > 8192 || size.Height > 8192) return 5;
+        if (size.Width < 32 || size.Height < 24 || size.Width > 8192 || size.Height > 8192) return 5;
         auto pool = Direct3D11CaptureFramePool::CreateFreeThreaded(wrapper.as<IDirect3DDevice>(),
             DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, size);
         auto session = pool.CreateCaptureSession(item);
@@ -55,7 +57,7 @@ int wmain(int argc, wchar_t** argv) {
             Sleep(40);
             frame = pool.TryGetNextFrame();
         }
-        if (!frame || GetForegroundWindow() != hwnd) return 6;
+        if (!frame || GetForegroundWindow() != active) return 6;
         auto actual = frame.ContentSize();
         if (actual.Width != size.Width || actual.Height != size.Height) return 7;
         using SurfaceAccess = ::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess;
@@ -78,7 +80,7 @@ int wmain(int argc, wchar_t** argv) {
             std::memcpy(pixels.data() + y * stride, static_cast<const uint8_t*>(map.pData) + y * map.RowPitch, stride);
         context->Unmap(staging.get(), 0);
         frame.Close(); session.Close(); pool.Close();
-        if (GetForegroundWindow() != hwnd) return 9;
+        if (GetForegroundWindow() != active) return 9;
         _setmode(_fileno(stdout), _O_BINARY);
         const uint32_t header[]{desc.Width, desc.Height};
         if (fwrite(header, sizeof(header), 1, stdout) != 1 ||

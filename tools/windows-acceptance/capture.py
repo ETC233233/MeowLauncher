@@ -27,6 +27,10 @@ class NoControl(Blocked):
     pass
 
 
+class PrerequisiteAbsent(Blocked):
+    pass
+
+
 def sha(path):
     with path.open("rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
@@ -74,10 +78,10 @@ def guard():
     return dict(session_id=flags.value, input_desktop_confirmed=True, windows_build=sys.getwindowsversion().build)
 
 
-def ancestor(hwnd):
+def ancestor(hwnd,flag=2):
     api=ctypes.windll.user32.GetAncestor
     api.restype=wintypes.HWND
-    return api(wintypes.HWND(hwnd),2)
+    return api(wintypes.HWND(hwnd),flag)
 
 
 def full_window(proc, report):
@@ -113,16 +117,40 @@ def full_window(proc, report):
 class Desktop:
     def __init__(self, h):
         import win32gui as wg
+        import win32process as wp
         from pywinauto import Desktop as UIA
         self.h, self.wg = h, wg
+        self.wp=wp
+        self.pid=wp.GetWindowThreadProcessId(h)[1]
         self.root = UIA(backend="uia").window(handle=h).wrapper_object()
         self.root.set_focus()
         self.foreground()
         self.previous = None
 
+    def app_surface(self,h):
+        if not h: return False
+        try:
+            if self.wp.GetWindowThreadProcessId(h)[1]!=self.pid: return False
+            if h==self.h: return True
+            # WinUI MenuFlyout may have its own native popup root. Require the
+            # same test process plus a native owner relationship or a popup class.
+            return ancestor(h,3)==self.h or self.wg.GetWindow(h,4)==self.h or "popup" in self.wg.GetClassName(h).lower()
+        except Exception:
+            return False
+
     def foreground(self):
-        if self.wg.GetForegroundWindow() != self.h:
+        h=self.wg.GetForegroundWindow()
+        if not self.app_surface(h):
             raise Blocked("Launcher is not foreground; no input or pixels taken")
+        return h
+
+    def marker(self,selectors,time_limit=25):
+        for selector in selectors.split("&&"):
+            self.find(selector,time_limit)
+
+    def online_terminal(self):
+        self.find("#ResultsList|重试搜索|当前处于离线状态|没有找到结果|这个来源需要先选分类",35)
+        time.sleep(.8)
 
     def find(self, selectors, seconds=10, parent=None):
         from pywinauto.findwindows import find_elements
@@ -131,7 +159,8 @@ class Desktop:
             self.foreground()
             for query in selectors.split("|"):
                 selected = query.startswith("+")
-                query = query.lstrip("+")
+                disabled = query.startswith("!")
+                query = query.lstrip("+!")
                 opts = {}
                 if query.startswith("@"):
                     kind, query = query[1:].split(":", 1)
@@ -145,6 +174,7 @@ class Desktop:
                     el = UIAWrapper(info)
                     if not el.is_visible() or not el.rectangle().width() or not el.rectangle().height():
                         continue
+                    if disabled and el.is_enabled(): continue
                     if selected:
                         elem = el.element_info.element
                         if not (elem.CurrentItemStatus == "已选中" or elem.GetCurrentPropertyValue(30079) is True
@@ -154,19 +184,41 @@ class Desktop:
             time.sleep(.25)
         raise NoControl("Expected visible control not found: " + selectors)
 
+    def element_surface(self,el):
+        self.foreground()
+        r=el.rectangle()
+        pos=((r.left+r.right)//2,(r.top+r.bottom)//2)
+        h=ancestor(self.wg.WindowFromPoint(pos))
+        if not self.app_surface(h):
+            raise Blocked("Click target is not an unobscured app-owned surface")
+        return h,pos
+
     def mouse_element(self,el,query):
         if not el.is_enabled():
             raise Blocked("Disabled control: " + query)
-        r=el.rectangle()
-        x,y=(r.left+r.right)//2,(r.top+r.bottom)//2
-        if ancestor(self.wg.WindowFromPoint((x,y))) != self.h:
-            raise Blocked("Click target is outside launcher's unobscured window: "+query)
+        _,pos=self.element_surface(el)
         from pywinauto import mouse
-        mouse.click(coords=(x,y))
+        mouse.click(coords=pos)
         time.sleep(.38)
 
     def click(self, query):
         self.foreground()
+        if query.startswith("SCROLL_TO:"):
+            name=query.split(":",1)[1]
+            for _ in range(5):
+                try:
+                    self.mouse_element(self.find(name,2),query)
+                    return
+                except NoControl:
+                    self.foreground()
+                    r=self.root.rectangle()
+                    pos=(r.right-100,(r.top+r.bottom)//2)
+                    if ancestor(self.wg.WindowFromPoint(pos))!=self.h:
+                        raise Blocked("Cannot scroll unobscured app content")
+                    from pywinauto import mouse
+                    mouse.scroll(coords=pos,wheel_dist=-5)
+                    time.sleep(.4)
+            raise NoControl("Control not visible after scrolling: "+name)
         if query.startswith("FIRST_LIST:"):
             scope=self.find("#"+query.split(":",1)[1],35)
             from pywinauto.findwindows import find_elements
@@ -178,6 +230,14 @@ class Desktop:
                     self.mouse_element(el,query)
                     return
             raise NoControl("No visible result in "+query)
+        if query.startswith("TYPE_EDIT:"):
+            _,selector,value=query.split(":",2)
+            el=self.find(selector)
+            self.mouse_element(el,query)
+            from pywinauto.keyboard import send_keys
+            self.foreground()
+            send_keys("^a"+value,with_spaces=True)
+            return
         if query.startswith("TYPE_IN:"):
             _,id_,value=query.split(":",2)
             scope=self.find("#"+id_)
@@ -213,26 +273,26 @@ class Desktop:
             el=self.find(query,20)
         self.mouse_element(el,query)
 
-    def window_pixels(self):
+    def window_pixels(self,hwnd):
         from PIL import Image
         helper = Path(os.environ["RUNNER_TEMP"]) / "meow-capture-window.exe"
         if helper.is_file():
             import win32process
-            pid = win32process.GetWindowThreadProcessId(self.h)[1]
+            pid = win32process.GetWindowThreadProcessId(hwnd)[1]
             try:
-                frame = subprocess.run([str(helper), str(self.h), str(pid)], stdout=subprocess.PIPE,
+                frame = subprocess.run([str(helper), str(hwnd), str(pid),str(self.foreground())], stdout=subprocess.PIPE,
                                        timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)
             except (OSError, subprocess.TimeoutExpired):
                 frame = None
             if frame is not None and frame.returncode == 0 and len(frame.stdout) > 8:
                 width, height = struct.unpack("<II", frame.stdout[:8])
-                if 320 <= min(width,height) and max(width,height) <= 8192 and len(frame.stdout) == 8+4*width*height:
+                if 24 <= min(width,height) and max(width,height) <= 8192 and len(frame.stdout) == 8+4*width*height:
                     yield Image.frombytes("RGB", (width,height), frame.stdout[8:], "raw", "BGRX"), "WGC-HWND"
         wg = self.wg
-        _, _, width, height = wg.GetClientRect(self.h)
-        if min(width, height) < 320 or max(width, height) > 8192:
+        _, _, width, height = wg.GetClientRect(hwnd)
+        if min(width, height) < 24 or max(width, height) > 8192:
             raise Blocked("Invalid launcher surface extent")
-        rawdc = wg.GetDC(self.h)
+        rawdc = wg.GetDC(hwnd)
         # Use static Win32 DC/bitmap APIs: a window DC must be ReleaseDC'ed, never DeleteDC'ed.
         gdi = ctypes.windll.gdi32
         gdi.CreateCompatibleDC.restype = wintypes.HDC
@@ -244,11 +304,11 @@ class Desktop:
         if not mem or not bitmap:
             if mem: gdi.DeleteDC(mem)
             if bitmap: gdi.DeleteObject(bitmap)
-            wg.ReleaseDC(self.h, rawdc)
+            wg.ReleaseDC(hwnd, rawdc)
             raise Blocked("Cannot allocate window capture bitmap")
         old = wintypes.HGDIOBJ(gdi.SelectObject(mem, bitmap))
         try:
-            ok = ctypes.windll.user32.PrintWindow(wintypes.HWND(self.h), mem, 3)
+            ok = ctypes.windll.user32.PrintWindow(wintypes.HWND(hwnd), mem, 3)
             if not ok:
                 raise Blocked("PrintWindow refused this client surface")
             # GetDIBits normalizes device pixel format to a top-down 32-bit image.
@@ -262,18 +322,21 @@ class Desktop:
             gdi.SelectObject(mem, old)
             gdi.DeleteObject(bitmap)
             gdi.DeleteDC(mem)
-            wg.ReleaseDC(self.h, rawdc)
+            wg.ReleaseDC(hwnd, rawdc)
         yield img, "PrintWindow-client"
 
-    def capture(self,target):
+    def capture(self,target,popup_marker=None):
         from PIL import ImageStat
+        hwnd=self.h
+        if popup_marker is not None:
+            hwnd,_=self.element_surface(self.find(popup_marker,10))
         deadline=time.monotonic()+14
         while time.monotonic()<deadline:
             self.foreground()
             try:
-                for img,provider in self.window_pixels():
+                for img,provider in self.window_pixels(hwnd):
                     width,height=img.size
-                    body=img.crop((width//4,height//6,width*9//10,height*9//10)).resize((160,100))
+                    body=(img if hwnd!=self.h else img.crop((width//4,height//6,width*9//10,height*9//10))).resize((160,100))
                     if max(ImageStat.Stat(body).stddev)<5 or len(body.getcolors(16000) or [])<32:
                         continue
                     sig=hashlib.sha256(img.tobytes()).hexdigest()
@@ -283,7 +346,7 @@ class Desktop:
                     self.foreground()
                     img.save(target,format="PNG")
                     self.previous=sig
-                    return dict(image=target.name,sha256=sha(target),width=width,height=height,provider=provider)
+                    return dict(image=target.name,sha256=sha(target),width=width,height=height,provider=provider,surface="owned-popup" if hwnd!=self.h else "main-window")
             except Blocked:
                 # A transient compositor/PrintWindow failure is not a pass.
                 # Recheck foreground on the next real capture attempt.
@@ -361,16 +424,12 @@ def main():
         ui = Desktop(full_window(proc,report))
         report["windows_build"] = sys.getwindowsversion().build
         report["window_dpi"] = ctypes.windll.user32.GetDpiForWindow(wintypes.HWND(ui.h))
-        failed_phase = None
         for row_, (phase, slug, clicks, marker, after) in zip(rows, routes):
-            if phase == failed_phase:
-                row_.update(status="blocked", reason="Earlier step in this phase failed")
-                continue
             try:
                 if slug in gates:
                     selector, reason = gates[slug]
                     try:
-                        ui.find(selector, 3)
+                        if not ui.find(selector, 3).is_enabled(): raise NoControl("Required control disabled")
                     except NoControl:
                         row_.update(status="prerequisite-absent", reason=reason)
                         continue
@@ -378,18 +437,37 @@ def main():
                     if click=="FIXTURE":
                         report["local_fixture"]=seed(exe)
                     else:
+                        if click=="FIRST_LIST:ResultsList":
+                            ui.online_terminal()
+                            try: ui.find("#ResultsList",3)
+                            except NoControl as e:
+                                raise PrerequisiteAbsent("Public provider ended without a visible project result") from e
+                        if click=="FIRST_LIST:VersionList":
+                            try: ui.find("#VersionList",35)
+                            except NoControl as e:
+                                ui.find("读取版本清单失败|重新读取 Mojang 版本清单",3)
+                                raise PrerequisiteAbsent("Real Mojang catalogue is unavailable") from e
                         ui.click(click)
                 if slug=="home":
                     wait_onboarding()
-                ui.find(marker,45 if phase.startswith(("oobe","download","online")) else 25)
-                time.sleep(.65)
-                ui.find(marker)
-                row_.update(ui.capture(a.out / (slug + ".png")), marker=marker, status="captured")
+                if slug=="get-online" and report["network"]!="offline":
+                    # Normal visible source control; use the public official
+                    # provider rather than assuming the default mirror responds.
+                    ui.click("数据源：Modrinth")
+                    ui.click("官方")
+                if slug=="get-online" or (slug.startswith("online-") and slug not in {"online-project-detail","online-source-menu"}):
+                    ui.online_terminal()
+                ui.marker(marker,45 if phase.startswith(("oobe","download","online")) else 25)
+                time.sleep(2.0 if slug in {"home-widgets","home-edit","get-download"} else .8)
+                ui.marker(marker)
+                popup={"account-menu":"添加离线账户","online-source-menu":"官方"}.get(slug)
+                row_.update(ui.capture(a.out / (slug + ".png"),popup), marker=marker, status="captured")
                 if after:
                     ui.click(after)
+            except PrerequisiteAbsent as e:
+                row_.update(status="prerequisite-absent",reason=str(e))
             except Exception as e:
                 row_.update(status="failed", reason=str(e) if isinstance(e, Blocked) else type(e).__name__)
-                failed_phase = phase
                 print("Route failed:",slug,row_.get("reason",""),flush=True)
                 if phase!="oobe":
                     try: ui.click("ESC")
@@ -412,6 +490,9 @@ def main():
                 report["startup_diagnostics"] = snapshot(proc, launched_at, exe, Path(env["COREHOST_TRACEFILE"]))
             except Exception as e:
                 report["startup_diagnostics"] = {"unavailable":type(e).__name__}
+            failures=report["startup_diagnostics"].get("managed_exception_types",[])
+            if failures:
+                report.update(status="blocked",reason="App recorded managed exception(s) during UI acceptance")
             print("Startup diagnostics:",json.dumps(report["startup_diagnostics"],ensure_ascii=False),flush=True)
             print("Candidate layout and windows:",json.dumps({k:report.get(k) for k in ("desktop","publish_layout","own_windows_last_observed")}),flush=True)
         if proc is not None and proc.poll() is None:

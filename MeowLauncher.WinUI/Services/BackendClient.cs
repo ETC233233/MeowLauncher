@@ -725,10 +725,14 @@ public sealed partial class BackendClient
         }
     }
 
-    public async Task<LogsResult> GetLogsAsync(string? file = null)
+    public async Task<LogsResult> GetLogsAsync(string? file = null, string? instanceId = null, string? gameRoot = null)
     {
-        var args = string.IsNullOrWhiteSpace(file) ? "--logs" : $"--logs \"{file}\"";
-        var result = await RunAsync(args, TimeSpan.FromSeconds(25));
+        if (!string.IsNullOrWhiteSpace(instanceId) && string.IsNullOrWhiteSpace(gameRoot))
+            return new LogsResult { Ok = false, Message = "无法确定此实例的游戏目录。" };
+        var args = $"--logs \"{file ?? ""}\"";
+        if (!string.IsNullOrWhiteSpace(instanceId))
+            args += $" --log-instance \"{instanceId}\"";
+        var result = await RunAsync(args, TimeSpan.FromSeconds(25), gameDir: gameRoot ?? "");
         if (!result.Success)
         {
             return new LogsResult { Ok = false, Message = result.Error };

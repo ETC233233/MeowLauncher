@@ -69,6 +69,9 @@ jobs:
         name: Check version install retry
         run: dotnet run --project tools/version-install-retry-test
       - if: ${{ !cancelled() }}
+        name: Check visibility Motion lifecycle
+        run: dotnet run --project tools/visibility-motion-test
+      - if: ${{ !cancelled() }}
         name: Check portable updates
         run: dotnet run --project tools/update-test
 

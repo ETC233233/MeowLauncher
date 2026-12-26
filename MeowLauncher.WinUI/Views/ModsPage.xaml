@@ -43,7 +43,7 @@
                         ToolTipService.ToolTip="重新扫描">
                     <FontIcon Glyph="&#xE72C;" FontSize="14" />
                 </Button>
-                <Button Height="36" Padding="14,0" CornerRadius="{StaticResource ChipCornerRadius}"
+                <Button x:Name="ImportButton" IsEnabled="False" Height="36" Padding="14,0" CornerRadius="{StaticResource ChipCornerRadius}"
                         Background="{ThemeResource AppChipBrush}" BorderThickness="0"
                         Foreground="{ThemeResource AppText2Brush}"
                         AutomationProperties.Name="导入本地 Mod" Click="Import_Click">
@@ -52,7 +52,7 @@
                         <TextBlock Text="导入" FontSize="11.5" />
                     </StackPanel>
                 </Button>
-                <Button Height="36" Padding="14,0" CornerRadius="{StaticResource ChipCornerRadius}"
+                <Button x:Name="OpenFolderButton" IsEnabled="False" Height="36" Padding="14,0" CornerRadius="{StaticResource ChipCornerRadius}"
                         Background="{ThemeResource AppChipBrush}" BorderThickness="0"
                         Foreground="{ThemeResource AppText2Brush}"
                         AutomationProperties.Name="打开 Mod 目录" Click="OpenFolder_Click">
@@ -74,7 +74,7 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <controls:PageSearchBox x:Name="QueryBox" Width="280" HorizontalAlignment="Left" VerticalAlignment="Center"
+                <controls:PageSearchBox x:Name="QueryBox" IsEnabled="False" Width="280" HorizontalAlignment="Left" VerticalAlignment="Center"
                                         IsFilter="True" PlaceholderText="在本页筛选：Mod 名称、ID 或文件名"
                                         QueryChanged="QueryBox_QueryChanged" />
 
@@ -83,7 +83,7 @@
                            Foreground="{ThemeResource AppText3Brush}" VerticalAlignment="Center"/>
 
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                <Button x:Name="CheckUpdatesButton" Height="32" Padding="14,0" CornerRadius="4" FontSize="12"
+                <Button x:Name="CheckUpdatesButton" IsEnabled="False" Height="32" Padding="14,0" CornerRadius="4" FontSize="12"
                         BorderThickness="1" Background="Transparent"
                         BorderBrush="{ThemeResource AppStrokeBrush}"
                         Foreground="{ThemeResource AppTextBrush}"
@@ -99,17 +99,17 @@
                         BorderBrush="{ThemeResource CardStrokeBrush}" BorderThickness="1"
                         CornerRadius="{StaticResource ChipCornerRadius}">
                     <StackPanel Orientation="Horizontal" Spacing="2" Margin="3" KeyDown="ChipGroup_KeyDown">
-                        <RadioButton x:Name="FilterAll" Content="全部" GroupName="ModsFilter"
+                        <RadioButton x:Name="FilterAll" IsEnabled="False" Content="全部" GroupName="ModsFilter"
                                      Style="{StaticResource ChipRadioStyle}"
                                      Height="28" MinHeight="28" Padding="12,0"
                                      AutomationProperties.Name="筛选：全部 Mod" Tag="all"
                                      Checked="Filter_Checked" />
-                        <RadioButton x:Name="FilterEnabled" Content="已启用" GroupName="ModsFilter"
+                        <RadioButton x:Name="FilterEnabled" IsEnabled="False" Content="已启用" GroupName="ModsFilter"
                                      Style="{StaticResource ChipRadioStyle}"
                                      Height="28" MinHeight="28" Padding="12,0"
                                      AutomationProperties.Name="筛选：已启用 Mod" Tag="enabled"
                                      Checked="Filter_Checked" />
-                        <RadioButton x:Name="FilterDisabled" Content="已停用" GroupName="ModsFilter"
+                        <RadioButton x:Name="FilterDisabled" IsEnabled="False" Content="已停用" GroupName="ModsFilter"
                                      Style="{StaticResource ChipRadioStyle}"
                                      Height="28" MinHeight="28" Padding="12,0"
                                      AutomationProperties.Name="筛选：已停用 Mod" Tag="disabled"
@@ -255,6 +255,13 @@
                 <controls:EmptyState x:Name="EmptyPanel"
                                      Glyph="&#xE8B7;" Title="这个实例还没有 Mod"
                                      Hint="可前往在线资源页下载，或将已有mod的拖入此窗口或文件夹。" />
+                <Button x:Name="SelectInstanceButton" Content="选择实例" Height="32" Padding="16,0"
+                        CornerRadius="{StaticResource ChipCornerRadius}" BorderThickness="0"
+                        HorizontalAlignment="Center" FontSize="11.5"
+                        Background="{ThemeResource AppChipBrush}"
+                        Foreground="{ThemeResource AppTextBrush}"
+                        AutomationProperties.Name="前往选择实例" Click="SelectInstance_Click"
+                        Visibility="Collapsed" />
                 <Button x:Name="RetryButton" Content="重新读取" Height="32" Padding="16,0"
                         CornerRadius="{StaticResource ChipCornerRadius}" BorderThickness="0"
                         HorizontalAlignment="Center" FontSize="11.5"

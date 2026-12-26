@@ -14,7 +14,7 @@ def stage(folder, destination, commit, prefix):
     report = json.loads((folder / "report.json").read_text(encoding="utf-8"))
     if not re.fullmatch("[0-9a-f]{40}", commit) or report.get("commit") != commit:
         raise ValueError("Report and candidate commit differ")
-    if report.get("diagnostic_only"):
+    if report.get("diagnostic_only") or report.get("layout") not in (None,"publish"):
         raise ValueError("Diagnostic package layout is not application acceptance; do not stage for publication")
     allowed = {r[1] for r in routes}
     captured = [r for r in report["routes"] if r["status"] == "captured"]

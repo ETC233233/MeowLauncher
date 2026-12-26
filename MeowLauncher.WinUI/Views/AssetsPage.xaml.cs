@@ -64,26 +64,37 @@ public sealed partial class AssetsPage : Page, IPageSearchFilter
         _all.Clear();
         PackList.ItemsSource = null;
         _dir = _gameDir = _savesDir = _shotsDir = _versionId = "";
-        ImportButton.IsEnabled = OpenFolderButton.IsEnabled = false;
+        UpdateControls();
         SetCounts(0, 0, 0, 0);
         LoadingPanel.Visibility = Visibility.Visible;
         PackList.Visibility = Visibility.Collapsed;
         EmptyHost.Visibility = Visibility.Collapsed;
+        RetryButton.Visibility = SelectInstanceButton.Visibility = Visibility.Collapsed;
         RefreshButton.IsEnabled = false;
         try
         {
             var snapshot = await App.Backend.GetSnapshotAsync();
-            if (snapshot?.Current is not { } current || string.IsNullOrWhiteSpace(current.Id))
+            if (snapshot is not { Ok: true })
             {
-                ShowError(snapshot is null ? "后台无响应，请重新读取。" : "请先在版本管理里选择实例。");
+                ShowError("后台无响应，请重新读取。");
+                return;
+            }
+            if (snapshot.Current is not { } current || string.IsNullOrWhiteSpace(current.Id))
+            {
+                ShowNoInstance();
                 return;
             }
             var root = string.IsNullOrWhiteSpace(current.Root) ? snapshot.GameDir : current.Root;
-            if (string.IsNullOrWhiteSpace(root)) { ShowError("找不到实例的游戏目录。"); return; }
+            if (!Path.IsPathFullyQualified(root)) { ShowError("找不到实例的游戏目录。"); return; }
             var result = await App.Backend.GetPacksAsync(current.Id, root);
-            if (result is not { Ok: true } || string.IsNullOrWhiteSpace(result.Dir))
+            if (result is not { Ok: true } || !Path.IsPathFullyQualified(result.Dir))
             {
-                ShowError(result?.Dir ?? "后台无响应");
+                ShowError(result is { Ok: false } ? result.Dir : "无法读取实例的运行目录。");
+                return;
+            }
+            if (!string.Equals(result.Version, current.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                ShowError("实例已改变，请重新读取。");
                 return;
             }
             _versionId = current.Id;
@@ -100,8 +111,6 @@ public sealed partial class AssetsPage : Page, IPageSearchFilter
             var shaders = _all.Count(x => x.Kind == "shaderpack");
             SetCounts(packs, shaders, worlds, shots);
             _ready = true;
-            ImportButton.IsEnabled = !_importing;
-            OpenFolderButton.IsEnabled = true;
             ApplyFilter();
         }
         catch (Exception ex)
@@ -113,7 +122,17 @@ public sealed partial class AssetsPage : Page, IPageSearchFilter
             _loading = false;
             LoadingPanel.Visibility = Visibility.Collapsed;
             RefreshButton.IsEnabled = true;
+            UpdateControls();
         }
+    }
+
+    private void UpdateControls()
+    {
+        var available = _ready && !_loading;
+        ImportButton.IsEnabled = available && !_importing;
+        OpenFolderButton.IsEnabled = available;
+        QueryBox.IsEnabled = available && _all.Any(item => item.Kind == _kind);
+        TabPacks.IsEnabled = TabShaders.IsEnabled = TabWorlds.IsEnabled = TabShots.IsEnabled = available;
     }
 
     /// <summary>存档在该实例的 saves 目录（隔离实例在实例目录里）；只列目录，不读 level.dat，避免每次刷新扫大文件。</summary>
@@ -210,8 +229,25 @@ public sealed partial class AssetsPage : Page, IPageSearchFilter
         NotifyCounts();
     }
 
+    private void ShowNoInstance()
+    {
+        _ready = false;
+        EmptyPanel.Glyph = "\uE8B7";
+        EmptyPanel.Title = "尚未选择实例";
+        EmptyPanel.Hint = "请先选择一个已安装的实例，或前往「获取」安装游戏。";
+        RetryButton.Visibility = Visibility.Collapsed;
+        SelectInstanceButton.Visibility = Visibility.Visible;
+        EmptyHost.Visibility = Visibility.Visible;
+        PackList.Visibility = Visibility.Collapsed;
+    }
+
+    private void SelectInstance_Click(object sender, RoutedEventArgs e)
+        => App.MainWindow?.Navigate("versions");
+
     private void ShowError(string message)
     {
+        _ready = false;
+        SelectInstanceButton.Visibility = Visibility.Collapsed;
         EmptyPanel.Glyph = "\uE783";
         EmptyPanel.Title = "读取实例内容失败";
         EmptyPanel.Hint = ClipText(message);
@@ -226,7 +262,7 @@ public sealed partial class AssetsPage : Page, IPageSearchFilter
         ApplyFilter();
     }
 
-    public bool TryFocusSearch() => QueryBox.FocusInput();
+    public bool TryFocusSearch() => QueryBox.IsEnabled && QueryBox.FocusInput();
 
     public void ApplySearch(string query)
     {
@@ -248,7 +284,8 @@ public sealed partial class AssetsPage : Page, IPageSearchFilter
         }
         var filtered = query.ToList();
         PackList.ItemsSource = filtered;
-        RetryButton.Visibility = Visibility.Collapsed;
+        RetryButton.Visibility = SelectInstanceButton.Visibility = Visibility.Collapsed;
+        UpdateControls();
         var folderLabel = _kind switch
         {
             "world" => "打开存档目录",
@@ -427,7 +464,7 @@ public sealed partial class AssetsPage : Page, IPageSearchFilter
         finally
         {
             _importing = false;
-            ImportButton.IsEnabled = _ready;
+            UpdateControls();
         }
     }
 

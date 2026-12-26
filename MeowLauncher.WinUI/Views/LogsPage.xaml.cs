@@ -48,6 +48,7 @@ public sealed partial class LogsPage : Page
     private readonly DispatcherTimer _followTimer = new() { Interval = TimeSpan.FromSeconds(2) };
     private List<LogLine> _all = new();
     private int _request;
+    private VersionInfo? _target;
     private string _file = "";
     private string _dir = "";
     private bool _suppressFileChange;
@@ -60,20 +61,19 @@ public sealed partial class LogsPage : Page
         _followTimer.Tick += async (_, _) => await LoadAsync(_file, quiet: true);
         Switcher.Switched += (VersionInfo picked) =>
         {
-            _ = LoadAsync(picked.Id + ".log");
+            _target = picked;
+            Switcher.Label = picked.Id;
+            _ = LoadAsync(null);
         };
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
-        if (e.Parameter is string requested && !string.IsNullOrWhiteSpace(requested))
-        {
-            _file = requested.EndsWith(".log", StringComparison.OrdinalIgnoreCase)
-                ? requested
-                : requested + ".log";
-        }
-        _ = LoadAsync(string.IsNullOrWhiteSpace(_file) ? null : _file);
+        _target = e.Parameter as VersionInfo ?? App.MainWindow?.Snapshot?.Current;
+        Switcher.Label = _target?.Id ?? "";
+        _file = "";
+        _ = LoadAsync(null);
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
@@ -99,7 +99,7 @@ public sealed partial class LogsPage : Page
         }
         try
         {
-            var result = await App.Backend.GetLogsAsync(file);
+            var result = await App.Backend.GetLogsAsync(file, _target?.Id, _target?.Root);
             if (request != _request) return;
             _suppressFileChange = true;
             try
@@ -111,6 +111,7 @@ public sealed partial class LogsPage : Page
             if (!result.Ok)
             {
                 ClearLines();
+                _dir = result.Dir;
                 ShowMessage("\uE783", "读取日志失败", result.Message, showRetry: true);
                 SummaryText.Text = "读取失败";
                 return;

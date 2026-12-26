@@ -137,13 +137,16 @@ public sealed partial class InstancePage : Page, IPageSearchFilter
     private async Task RefreshAssetCountsAsync()
     {
         var request = ++_countRequest;
+        DoctorButton.IsEnabled = false;
         ApplyAssetCounts(new AssetsCounts(0, 0, 0, 0));
         try
         {
             var snapshot = App.MainWindow?.Snapshot ?? await App.Backend.GetSnapshotAsync();
-            if (snapshot?.Current is not { } current || string.IsNullOrWhiteSpace(current.Id)) return;
+            if (request != _countRequest || snapshot is not { Ok: true, Current: { } current }
+                || string.IsNullOrWhiteSpace(current.Id)) return;
             var root = string.IsNullOrWhiteSpace(current.Root) ? snapshot.GameDir : current.Root;
-            if (string.IsNullOrWhiteSpace(root)) return;
+            if (!Path.IsPathFullyQualified(root)) return;
+            DoctorButton.IsEnabled = true;
             var result = await App.Backend.GetPacksAsync(current.Id, root);
             if (request != _countRequest || result is not { Ok: true } || string.IsNullOrWhiteSpace(result.Dir)) return;
             var savesDir = !string.IsNullOrWhiteSpace(result.SavesDir) ? result.SavesDir : Path.Combine(result.Dir, "saves");

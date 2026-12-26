@@ -1970,6 +1970,7 @@ public sealed partial class HomePage : Page
     private void ToggleLayoutEditingCore()
     {
         _editMode = !_editMode;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(LayoutButton, _editMode ? "已选中" : "");
         LayoutButtonText.Text = _editMode ? "完成" : "编辑";
         LayoutIcon.Glyph = _editMode ? "\uE73E" : "\uE70F";
         ApplyLayoutButtonChrome(ActualWidth >= 820);

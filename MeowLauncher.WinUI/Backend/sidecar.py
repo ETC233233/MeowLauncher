@@ -4278,56 +4278,103 @@ def launch_version(vid: str, emit=None, *, java_once: str = "", offline: bool = 
             "message": f"已启动 {vid}，日志写入 {launcher.log_path}" + ("；" + warning if warning else "")}
 
 
-def read_logs(file_name: str = "", limit: int = 400) -> dict:
-    base = Path(os.environ.get("APPDATA") or str(Path.home())) / "MeowLauncher" / "logs"
-    if not base.is_dir():
-        return {"ok": False, "message": "还没有日志目录，先启动一次游戏。", "dir": str(base),
-                "file": "", "files": [], "lines": []}
+def _log_tail(path: Path, budget: int = 1024 * 1024):
+    with path.open("rb") as fh:
+        size = fh.seek(0, os.SEEK_END)
+        start = max(0, size - budget)
+        fh.seek(max(0, start - 1))
+        leading_fragment = start > 0 and fh.read(1) != b"\n"
+        return fh.read(budget), start, leading_fragment
 
+
+def _scoped_launcher_tail(path: Path, mc: Path):
+    # Older Java stdout files use only the instance name in APPDATA. Accept
+    # their most recent launch only when its root marker matches this root.
+    # Never present the entire append-only file as an instance's log.
+    from ml2.core import launch_log_marker
+    block, _, _ = _log_tail(path)
+    offset = block.rfind(b"[MeowLauncher] Java launch ")
+    if offset < 0 or not block.startswith(launch_log_marker(mc), offset):
+        return None
+    return block[offset:], 0, False
+
+
+def read_logs(file_name: str = "", limit: int = 400, *, vid: str = "") -> dict:
+    launcher_dir = Path(os.environ.get("APPDATA") or str(Path.home())) / "MeowLauncher" / "logs"
+    base = launcher_dir
+    mc = None
+    launcher_log = None
+    if vid:
+        st = load_settings()
+        mc = game_dir(st)
+        instance = _version_dir(st, vid)
+        if instance is None or not regular_entry(instance / f"{vid}.json"):
+            return {"ok": False, "message": "找不到此实例，未读取其他目录的日志。",
+                    "dir": "", "file": "", "files": [], "lines": []}
+        from ml2 import isolation
+        base = isolation.run_dir_for(mc, vid) / "logs"
+        if linked(base):
+            return {"ok": False, "message": "实例日志目录是链接，未读取。",
+                    "dir": "", "file": "", "files": [], "lines": []}
+        # Avoid presenting another root's same-named running stdout stream.
+        candidate = launcher_dir / f"{vid}.log"
+        if regular_entry(candidate) and not linked(launcher_dir):
+            others = any(same_id(row.get("version", ""), vid)
+                         and (not row.get("root") or not same_root(mc, row["root"]))
+                         for row in _prune_running())
+            if not others:
+                try:
+                    if _scoped_launcher_tail(candidate, mc) is not None:
+                        launcher_log = candidate
+                except OSError:
+                    pass
+
+    paths = {}
     files = []
-    for path in base.glob("*.log"):
+    for path in ([*base.glob("*.log")] if base.is_dir() else []):
+        if not regular_entry(path):
+            continue
+        paths[path.name] = path
+    if launcher_log is not None:
+        paths.setdefault(launcher_log.name, launcher_log)
+    for name, path in paths.items():
         try:
             st = path.stat()
         except OSError:
             continue
-        files.append({"name": path.name, "mtime": int(st.st_mtime * 1000), "size": st.st_size})
+        files.append({"name": name, "mtime": int(st.st_mtime * 1000), "size": st.st_size})
     files.sort(key=lambda item: item["mtime"], reverse=True)
     if not files:
-        return {"ok": False, "message": "日志目录里还没有 .log 文件。", "dir": str(base),
-                "file": "", "files": [], "lines": []}
+        return {"ok": False, "message": "日志目录里还没有 .log 文件，先启动一次游戏再查看。",
+                "dir": str(base), "file": "", "files": [], "lines": []}
 
     wanted = str(file_name or "").strip()
-    target = None
-    for item in files:
-        if wanted and item["name"] == wanted:
-            target = base / item["name"]
-            break
+    picked = next((item["name"] for item in files if same_id(item["name"], wanted)), "") if wanted else files[0]["name"]
+    target = paths.get(picked)
     if target is None:
-        if wanted:
-            return {"ok": False, "message": "找不到指定的日志文件，请选择其他文件。",
-                    "dir": str(base), "file": wanted, "files": files, "lines": []}
-        target = base / files[0]["name"]
+        return {"ok": False, "message": "找不到指定的日志文件，请选择其他文件。",
+                "dir": str(base), "file": wanted, "files": files, "lines": []}
 
-    # Follow mode polls frequently: never scan the whole history. The old
-    # first-20,001-lines reader silently stopped following active game logs.
-    budget = 1024 * 1024
+    # Follow mode polls frequently: never scan the whole history.
     try:
-        with target.open("rb") as fh:
-            size = fh.seek(0, os.SEEK_END)
-            start = max(0, size - budget)
-            fh.seek(max(0, start - 1))
-            leading_fragment = start > 0 and fh.read(1) != b"\n"
-            block = fh.read(budget)
+        if not regular_entry(target):
+            raise OSError("日志文件不存在或是链接")
+        if vid and target == launcher_log:
+            tail_data = _scoped_launcher_tail(target, mc)
+            if tail_data is None:
+                raise OSError("启动日志已切换到另一个游戏目录")
+            block, start, leading_fragment = tail_data
+        else:
+            block, start, leading_fragment = _log_tail(target)
     except OSError as exc:
         return {"ok": False, "message": f"读取日志失败：{exc}", "dir": str(base),
                 "file": target.name, "files": files, "lines": []}
 
     lines = block.decode("utf-8", errors="replace").splitlines()
     if leading_fragment and lines:
-        lines[0] = "…" + lines[0]  # Can include the tail of an unusually long line.
+        lines[0] = "…" + lines[0]
     tail = lines[-max(1, limit):]
-    # A partial read does not know the total. UI displays the number of shown lines.
-    return {"ok": True, "dir": str(base), "file": target.name, "files": files,
+    return {"ok": True, "dir": str(target.parent), "file": target.name, "files": files,
             "lines": tail, "total": -1 if start else len(lines), "truncated": start > 0 or len(lines) > len(tail)}
 
 
@@ -6273,8 +6320,15 @@ def main(argv: list[str]) -> int:
             return 0
         if "--logs" in argv:
             idx = argv.index("--logs")
-            name = argv[idx + 1] if idx + 1 < len(argv) else ""
-            print(json.dumps(read_logs(name), ensure_ascii=False))
+            name = argv[idx + 1] if idx + 1 < len(argv) and argv[idx + 1] != "--log-instance" else ""
+            vid = ""
+            if "--log-instance" in argv:
+                instance_idx = argv.index("--log-instance")
+                vid = argv[instance_idx + 1] if instance_idx + 1 < len(argv) else ""
+                if not vid:
+                    print(json.dumps({"ok": False, "message": "没有指定实例。", "files": [], "lines": []}, ensure_ascii=False))
+                    return 0
+            print(json.dumps(read_logs(name, vid=vid), ensure_ascii=False))
             return 0
         if "--mods" in argv:
             idx = argv.index("--mods")

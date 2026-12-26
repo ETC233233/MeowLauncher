@@ -42,7 +42,7 @@
                         ToolTipService.ToolTip="刷新资源列表">
                     <FontIcon Glyph="&#xE72C;" FontSize="14" />
                 </Button>
-                <Button x:Name="ImportButton" Height="36" Padding="14,0" CornerRadius="{StaticResource ChipCornerRadius}"
+                <Button x:Name="ImportButton" IsEnabled="False" Height="36" Padding="14,0" CornerRadius="{StaticResource ChipCornerRadius}"
                         Background="{ThemeResource AppChipBrush}" BorderThickness="0"
                         Foreground="{ThemeResource AppText2Brush}"
                         AutomationProperties.Name="导入本地内容" Click="Import_Click">
@@ -51,7 +51,7 @@
                         <TextBlock Text="导入" FontSize="11.5" />
                     </StackPanel>
                 </Button>
-                <Button x:Name="OpenFolderButton" Height="36" Padding="14,0" CornerRadius="{StaticResource ChipCornerRadius}"
+                <Button x:Name="OpenFolderButton" IsEnabled="False" Height="36" Padding="14,0" CornerRadius="{StaticResource ChipCornerRadius}"
                         Background="{ThemeResource AppChipBrush}" BorderThickness="0"
                         Foreground="{ThemeResource AppText2Brush}"
                         AutomationProperties.Name="打开实例资源目录" Click="OpenFolder_Click">
@@ -66,25 +66,25 @@
         <!-- 筛选胶囊直接跟在 tab 下方，不再套一条 64 高的空卡；搜索已并入顶栏。 -->
         <StackPanel x:Name="FiltersPanel" Grid.Row="1" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8"
                     HorizontalAlignment="Left" KeyDown="ChipGroup_KeyDown">
-            <RadioButton x:Name="TabPacks" Content="资源包 0" GroupName="AssetsKind"
+            <RadioButton x:Name="TabPacks" IsEnabled="False" Content="资源包 0" GroupName="AssetsKind"
                          Style="{StaticResource ChipRadioStyle}"
                          AutomationProperties.Name="筛选：资源包" Tag="resourcepack"
                          Checked="Tab_Checked" />
-            <RadioButton x:Name="TabShaders" Content="光影 0" GroupName="AssetsKind"
+            <RadioButton x:Name="TabShaders" IsEnabled="False" Content="光影 0" GroupName="AssetsKind"
                          Style="{StaticResource ChipRadioStyle}"
                          AutomationProperties.Name="筛选：光影" Tag="shaderpack"
                          Checked="Tab_Checked" />
-            <RadioButton x:Name="TabWorlds" Content="存档 0" GroupName="AssetsKind"
+            <RadioButton x:Name="TabWorlds" IsEnabled="False" Content="存档 0" GroupName="AssetsKind"
                          Style="{StaticResource ChipRadioStyle}"
                          AutomationProperties.Name="筛选：存档" Tag="world"
                          Checked="Tab_Checked" />
-            <RadioButton x:Name="TabShots" Content="截图 0" GroupName="AssetsKind"
+            <RadioButton x:Name="TabShots" IsEnabled="False" Content="截图 0" GroupName="AssetsKind"
                          Style="{StaticResource ChipRadioStyle}"
                          AutomationProperties.Name="筛选：截图" Tag="screenshot"
                          Checked="Tab_Checked" />
         </StackPanel>
 
-        <controls:PageSearchBox x:Name="QueryBox" Grid.Row="1" Width="260"
+        <controls:PageSearchBox x:Name="QueryBox" IsEnabled="False" Grid.Row="1" Width="260"
                                 HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,0,0,8"
                                 IsFilter="True" PlaceholderText="在本页筛选：名称或文件名"
                                 QueryChanged="QueryBox_QueryChanged" />
@@ -169,6 +169,13 @@
                 <controls:EmptyState x:Name="EmptyPanel"
                                      Glyph="&#xE7B8;" Title="这个实例还没有资源包"
                                      Hint="把资源包放进实例目录的 resourcepacks，再回来刷新。" />
+                <Button x:Name="SelectInstanceButton" Content="选择实例" Height="32" Padding="16,0"
+                        CornerRadius="{StaticResource ChipCornerRadius}" BorderThickness="0"
+                        HorizontalAlignment="Center" FontSize="11.5"
+                        Background="{ThemeResource AppChipBrush}"
+                        Foreground="{ThemeResource AppTextBrush}"
+                        AutomationProperties.Name="前往选择实例" Click="SelectInstance_Click"
+                        Visibility="Collapsed" />
                 <Button x:Name="RetryButton" Content="重新读取" Height="32" Padding="16,0"
                         CornerRadius="{StaticResource ChipCornerRadius}" BorderThickness="0"
                         HorizontalAlignment="Center" FontSize="11.5"

@@ -41,7 +41,7 @@ public sealed partial class MainWindow : Window
     private string _themeColorSignature = "";
     private string _pendingSettingsFocus = "";
     private string _pendingOnlineQuery = "";
-    private string? _pendingLogsFile;
+    private VersionInfo? _pendingLogsTarget;
     private List<SearchHit> _hits = [];
     /// <summary>当前实际页面标签（含宿主子页），顶栏搜索的作用域文案与「本页」范围跟着它走。</summary>
     private string _currentTag = "home";
@@ -51,7 +51,7 @@ public sealed partial class MainWindow : Window
     private NavEntry? _currentEntry;
     private bool _restoringHistory;
 
-    private sealed record NavEntry(string Tag, string SettingsFocus, string OnlineQuery, string LogsFile, Action? Back = null);
+    private sealed record NavEntry(string Tag, string SettingsFocus, string OnlineQuery, VersionInfo? LogsTarget, Action? Back = null);
 
     public Snapshot? Snapshot { get; private set; }
     public string CurrentSection { get; private set; } = "home";
@@ -2898,9 +2898,9 @@ public sealed partial class MainWindow : Window
 		}
 	}
 
-	public void NavigateLogs(string? file)
+	public void NavigateLogs(VersionInfo target)
 	{
-		_pendingLogsFile = (string.IsNullOrWhiteSpace(file) ? null : file);
+		_pendingLogsTarget = target;
 		Navigate("logs");
 	}
 
@@ -2973,7 +2973,7 @@ public sealed partial class MainWindow : Window
 		_pendingSettingsFocus = "";
 		string pendingOnlineQuery = _pendingOnlineQuery;
 		_pendingOnlineQuery = "";
-		string text2 = _pendingLogsFile ?? "";
+		var logsTarget = text == "logs" ? _pendingLogsTarget ?? Snapshot?.Current : null;
 		NavigationTransitionInfo infoOverride = MeowLauncher.WinUI.Controls.Motion.PageRefresh();
 		switch (text)
 		{
@@ -3015,8 +3015,8 @@ public sealed partial class MainWindow : Window
 			OpenTaskCenter();
 			break;
 		case "logs":
-			frame.Navigate(typeof(LogsPage), text2, infoOverride);
-			_pendingLogsFile = "";
+			frame.Navigate(typeof(LogsPage), logsTarget, infoOverride);
+			_pendingLogsTarget = null;
 			break;
 		default:
 			frame.Navigate(typeof(HomePage), null, infoOverride);
@@ -3078,7 +3078,7 @@ public sealed partial class MainWindow : Window
 				await RefreshShellAsync(force: true);
 			};
 		}
-		_currentEntry = new NavEntry(tag, pendingSettingsFocus, pendingOnlineQuery, text2);
+		_currentEntry = new NavEntry(tag, pendingSettingsFocus, pendingOnlineQuery, logsTarget);
 		UpdateBackButton();
 	}
 
@@ -3147,7 +3147,7 @@ public sealed partial class MainWindow : Window
 		{
 			if (navEntry.Tag == "logs")
 			{
-				_pendingLogsFile = navEntry.LogsFile;
+				_pendingLogsTarget = navEntry.LogsTarget;
 			}
 			else if (navEntry.Tag == "settings")
 			{

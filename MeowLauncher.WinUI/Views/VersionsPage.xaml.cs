@@ -2015,7 +2015,7 @@ public sealed partial class VersionsPage : Page, IPageSearchFilter
             ShowToast(InfoBarSeverity.Warning, "还没有选择实例", "先在列表里点一个版本。");
             return;
         }
-        App.MainWindow.NavigateLogs(_selected.Id);
+        App.MainWindow.NavigateLogs(_selected);
     }
 
     private void CopyPath_Click(object sender, RoutedEventArgs e)

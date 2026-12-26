@@ -55,6 +55,7 @@ public sealed partial class SettingsPage : Page
             _alive = false;
             if (_section == "dev") App.MainWindow?.ClearNotificationPreview();
             CancelSectionEntrance();
+            foreach (var panel in SectionMotionPanels(_section)) Motion.AttachVisibility(panel, false);
             UpdateService.Changed -= OnUpdateChanged;
             LauncherUpdater.Changed -= OnUpdateChanged;
             OnlineComponent.UpdateAvailable -= OnUpdateChanged;
