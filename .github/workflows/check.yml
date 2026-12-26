@@ -91,11 +91,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, windows-2025]
+        include:
+          - os: windows-2022
+            layout: publish
+          - os: windows-2025
+            layout: publish
+          - os: windows-2025
+            layout: build
+          - os: windows-2025
+            layout: publish-xbf-diagnostic
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
       CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      CANDIDATE_LAYOUT: ${{ matrix.layout }}
       PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v6
@@ -110,7 +119,19 @@ jobs:
         with:
           python-version: "3.12"
       - name: Publish real debug launcher and Windows App SDK runtime to disposable directory
+        if: matrix.layout != 'build'
         run: dotnet publish MeowLauncher.WinUI/MeowLauncher.WinUI.csproj -c Debug -p:Platform=x64 -r win-x64 -p:WindowsAppSDKSelfContained=true --self-contained true -o "$env:RUNNER_TEMP/candidate-ui"
+      - name: Build actual self-contained launcher without Publish (layout comparison)
+        if: matrix.layout == 'build'
+        run: |
+          dotnet build MeowLauncher.WinUI/MeowLauncher.WinUI.csproj -c Debug -p:Platform=x64 -r win-x64 -p:WindowsAppSDKSelfContained=true --self-contained true
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $out = "$env:RUNNER_TEMP/candidate-ui"
+          New-Item -ItemType Directory -Path $out | Out-Null
+          Copy-Item "MeowLauncher.WinUI/bin/x64/Debug/net8.0-windows10.0.19041.0/win-x64/*" -Destination $out -Recurse
+      - name: Diagnostic only - stage same build's compiled XBFs into disposable publish
+        if: matrix.layout == 'publish-xbf-diagnostic'
+        run: python tools/windows-acceptance/stage_compiled_xbf.py MeowLauncher.WinUI "$env:RUNNER_TEMP/candidate-ui" "$env:RUNNER_TEMP/compiled-xbf-summary.json"
       - name: Install desktop test dependencies
         run: python -m pip install pywinauto==0.6.9 pywin32==311 pillow==11.3.0 comtypes==1.4.11 six==1.17.0
       - name: Build HWND-only compositor capture helper (PrintWindow fallback if SDK unavailable)
@@ -131,10 +152,39 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: winui-evidence-${{ env.CANDIDATE_SHA }}-${{ matrix.os }}-${{ github.run_attempt }}
+          name: winui-evidence-${{ env.CANDIDATE_SHA }}-${{ matrix.os }}-${{ matrix.layout }}-${{ github.run_attempt }}
           retention-days: 14
           if-no-files-found: error
           path: |
             ${{ runner.temp }}/ui-evidence/*.png
             ${{ runner.temp }}/ui-evidence/report.json
             ${{ runner.temp }}/ui-evidence/source-index.json
+
+
+  startup-probe:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 8.0.x
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install window enumeration dependency
+        run: python -m pip install pywin32==311
+      - name: Diagnose shared WinUI control resources, exact app theme dictionaries and build vs publish
+        run: python tools/windows-acceptance/startup_probe.py "$env:RUNNER_TEMP/startup-probe-evidence/report.json"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: startup-probe-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/startup-probe-evidence/report.json
+          if-no-files-found: error
+          retention-days: 14

@@ -111,18 +111,23 @@ def packaged_xaml_summary(exe):
             if result.returncode or not dump.is_file():
                 return out
             entries={target:False for target in XAML_FILES}
+            candidates={target:[] for target in XAML_FILES}
             basenames={target:target.split("/")[-1].lower() for target in XAML_FILES}
-            for _,el in ET.iterparse(dump,events=("end",)):
-                # The Basic dump can represent nested directory paths by
-                # ResourceMapSubtree elements. A basename match is a useful
-                # clue, not proof that the precise URI resolves at runtime.
-                values=[str(v).replace("\\","/").lower() for v in el.attrib.values()]
-                if el.text:
-                    values.append(el.text.replace("\\","/").lower())
+            for el in ET.parse(dump).getroot().iter():
+                if el.tag.split("}")[-1]!="NamedResource":
+                    continue
+                values=[str(v).replace("\\","/") for v in el.attrib.values()]
                 for name,base in basenames.items():
-                    entries[name]|=any(v==base or v.endswith("/"+base) for v in values)
-                el.clear()
+                    if not any(v.lower()==base or v.lower().endswith("/"+base) for v in values):
+                        continue
+                    entries[name]=True
+                    uri=el.get("uri") or el.get("Uri") or ""
+                    kinds=sorted({e.get("type") or e.get("Type") for e in el.iter()
+                                  if e.tag.split("}")[-1]=="Candidate" and (e.get("type") or e.get("Type"))})
+                    candidates[name].append({"uri":uri if uri.startswith("ms-resource:") else "unavailable",
+                                             "candidate_types":kinds})
             out["pri_contains_xbf_basename"]=entries
+            out["pri_xbf_candidates"]=candidates
         except (OSError,subprocess.TimeoutExpired,ET.ParseError) as e:
             out["makepri_status"]=type(e).__name__
     return out

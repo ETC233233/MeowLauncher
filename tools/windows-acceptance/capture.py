@@ -261,7 +261,7 @@ def main():
     rows = [dict(id=slug, phase=phase, status="not-run") for phase, slug, *_ in routes]
     report = dict(commit=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
                   run_id=os.getenv("GITHUB_RUN_ID"), run_attempt=os.getenv("GITHUB_RUN_ATTEMPT"),
-                  status="running", profile="fresh; Debug offline; no signed-in accounts or installed game",
+                  status="running", layout=os.getenv("CANDIDATE_LAYOUT","publish"), profile="fresh; Debug offline; no signed-in accounts or installed game",
                   inventory={key:dict(phases=phases, not_covered=gap) for key,(phases,gap) in scope.items()},
                   capture="Windows Graphics Capture(HWND) or PrintWindow(client only); visible UI Automation + foreground mouse input", routes=rows)
     proc = None
@@ -269,6 +269,9 @@ def main():
     try:
         write_report(a.out, report)
         report["desktop"] = guard()
+        if report["layout"]=="publish-xbf-diagnostic":
+            report["diagnostic_only"]=True
+            report["compiled_xbf"]=json.loads((Path(os.environ["RUNNER_TEMP"])/"compiled-xbf-summary.json").read_text(encoding="utf8"))
         exe = a.exe.resolve(strict=True)
         if not exe.is_relative_to(Path(os.environ["RUNNER_TEMP"]).resolve()) or exe.name != "MeowLauncher.WinUI.exe":
             raise Blocked("Executable must be from the disposable candidate output")
