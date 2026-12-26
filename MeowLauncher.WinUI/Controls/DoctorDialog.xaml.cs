@@ -11,7 +11,7 @@ public sealed partial class DoctorDialog : ContentDialog
     private readonly string _versionId;
     private readonly string _gameRoot;
     private readonly (DateTimeOffset Start, DateTimeOffset End)? _session;
-    private bool _closed;
+    private CancellationTokenSource? _scan;
 
     public DoctorDialog(string versionId, string gameRoot,
         (DateTimeOffset Start, DateTimeOffset End)? session = null)
@@ -24,11 +24,14 @@ public sealed partial class DoctorDialog : ContentDialog
             ? $"{versionId} · {span.Start:MM-dd HH:mm} 启动（检查当次日志和当前 Mod）"
             : versionId;
         Opened += async (_, _) => await ScanAsync();
-        Closed += (_, _) => _closed = true;
+        Closed += (_, _) => _scan?.Cancel();
     }
 
     private async Task ScanAsync()
     {
+        if (_scan is not null) return;
+        using var scan = new CancellationTokenSource();
+        _scan = scan;
         IsPrimaryButtonEnabled = IsSecondaryButtonEnabled = false;
         _report = null;
         SummaryText.Text = "正在检查本地日志和 Mod 依赖…";
@@ -38,8 +41,8 @@ public sealed partial class DoctorDialog : ContentDialog
         FindingsList.ItemsSource = null;
         try
         {
-            var report = await App.Backend.DiagnoseAsync(_versionId, _gameRoot, _session);
-            if (_closed) return;
+            var report = await App.Backend.DiagnoseAsync(_versionId, _gameRoot, _session, scan.Token);
+            if (scan.IsCancellationRequested) return;
             if (!report.Ok)
             {
                 SummaryText.Text = "检查未完成";
@@ -60,13 +63,14 @@ public sealed partial class DoctorDialog : ContentDialog
         }
         catch (Exception ex)
         {
-            if (_closed) return;
+            if (scan.IsCancellationRequested) return;
             SummaryText.Text = "检查未完成";
             ScopeText.Text = Diagnostics.FriendlyMessage(ex);
         }
         finally
         {
-            if (!_closed)
+            _scan = null;
+            if (!scan.IsCancellationRequested)
             {
                 Scanning.Visibility = Visibility.Collapsed;
                 IsSecondaryButtonEnabled = true;
