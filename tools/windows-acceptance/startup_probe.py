@@ -30,7 +30,7 @@ def sdk_versions():
 
 def setup(folder,themes):
     folder.mkdir(parents=True)
-    for name in ("Probe.csproj","App.xaml.cs"):
+    for name in ("MeowStartupProbe.csproj","App.xaml.cs"):
         shutil.copyfile(TEMPLATE/name,folder/name)
     manifest=(APP/"app.manifest").read_text(encoding="utf8").replace("MeowLauncher.WinUI.app","MeowStartupProbe.app")
     (folder/"app.manifest").write_text(manifest,encoding="utf8")
@@ -112,7 +112,7 @@ def main():
             continue
         folder=temp/slug
         setup(folder,themes)
-        base=["dotnet","build",str(folder/"Probe.csproj"),"-c","Debug","-p:Platform=x64","-r","win-x64",*sdk_versions()]
+        base=["dotnet","build",str(folder/"MeowStartupProbe.csproj"),"-c","Debug","-p:Platform=x64","-r","win-x64",*sdk_versions()]
         proc=subprocess.run(base,cwd=folder,timeout=220)
         if proc.returncode:
             row["status"]="build-failed"
@@ -123,7 +123,7 @@ def main():
             # Compare actual output with the actual production-style publish.
             row["layouts"].append(run_probe(build,folder/"build-status.jsonl"))
             publish=folder/"published"
-            command=["dotnet","publish",str(folder/"Probe.csproj"),"-c","Debug","-p:Platform=x64","-r","win-x64",
+            command=["dotnet","publish",str(folder/"MeowStartupProbe.csproj"),"-c","Debug","-p:Platform=x64","-r","win-x64",
                      "--self-contained","true","--no-restore","-o",str(publish),*sdk_versions()]
             if subprocess.run(command,cwd=folder,timeout=180).returncode:
                 row["status"]="publish-failed"
