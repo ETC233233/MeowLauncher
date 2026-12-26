@@ -147,7 +147,7 @@ public sealed partial class OnlinePage : Page, IPageSearchFilter
                        ?? await App.Backend.GetSnapshotAsync(false);
         var versions = snapshot?.Versions ?? new List<VersionInfo>();
 
-        var current = snapshot?.Current?.Id ?? snapshot?.Selected ?? "";
+        var current = snapshot?.Current?.Id ?? "";
         _installTo = string.IsNullOrWhiteSpace(current) ? "" : current;
         _installRoot = snapshot?.Current?.Root ?? "";
 

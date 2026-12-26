@@ -66,7 +66,9 @@ for _p in (_ROOT, _HERE if (_HERE / "ml2").is_dir() else None):
 
 
 from ml2.state_io import atomic_json, lock_file, BusyError, merge_edits
-from ml2.instance_paths import root_key, instance_dir, linked, regular_entry, same_id, same_root, valid_id
+from ml2.instance_paths import (NESTED_GAME_DIR, NESTED_GAME_DIR_HINT, NestedGameDirectoryError,
+                                contains_nested_game_dir, instance_dir, linked, regular_entry,
+                                root_key, same_id, same_root, valid_id)
 from ml2.launch_profile import (
     apply_memory_estimate, instance_key, instance_record, jvm_defaults, merge_jvm_defaults,
     normalize_instance_table, recommended_java_major,
@@ -2016,6 +2018,22 @@ def unhide_version(vid: str, root: str = "") -> dict:
     return {"ok": True, "message": f"已恢复 {vid}"}
 
 
+def _instance_entry_guard(fn):
+    """Revalidate the actual root/id, not the last UI scan or cached repair plan."""
+    @wraps(fn)
+    def guarded(vid, *args, **kwargs):
+        try:
+            instance_dir(game_dir(load_settings()), vid)
+        except NestedGameDirectoryError:
+            return {"ok": False, "clean": False, "errorCode": NESTED_GAME_DIR,
+                    "message": NESTED_GAME_DIR_HINT}
+        except (OSError, RuntimeError, ValueError) as exc:
+            return {"ok": False, "clean": False, "message": str(exc)}
+        return fn(vid, *args, **kwargs)
+    return guarded
+
+
+@_instance_entry_guard
 def select_version(vid: str) -> dict:
     """把 selected 写成指定实例，首页与版本页的「当前」都以此为准。"""
     vid = str(vid or "").strip()
@@ -2078,7 +2096,7 @@ def _running_here(row: dict, vid: str, root: Path) -> bool:
 
 def _dependent_profile(src: Path) -> str:
     for sibling in src.parent.iterdir():
-        if sibling == src or not sibling.is_dir() or linked(sibling):
+        if sibling == src or linked(sibling) or not sibling.is_dir() or contains_nested_game_dir(sibling):
             continue
         profile = sibling / (sibling.name + ".json")
         if not regular_entry(profile):
@@ -2408,7 +2426,7 @@ def list_hidden() -> dict:
     return {"ok": True, "versions": rows}
 
 
-def scan_versions(gdir: Path, st: dict) -> list[dict]:
+def scan_versions(gdir: Path, st: dict, *, diagnostics: bool = False) -> list[dict]:
     out: list[dict] = []
     vdir = gdir / "versions"
     if linked(vdir) or not vdir.is_dir():
@@ -2417,6 +2435,16 @@ def scan_versions(gdir: Path, st: dict) -> list[dict]:
     hidden = hidden_ids(st, gdir)
     for child in vdir.iterdir():
         if not valid_id(child.name) or linked(child) or not child.is_dir() or _private_install(child):
+            continue
+        try:
+            nested = contains_nested_game_dir(child)
+        except OSError:
+            continue  # unreadable child must not hide its healthy siblings
+        if nested:
+            if diagnostics:
+                out.append({"id": child.name, "root": str(gdir), "path": str(child),
+                            "valid": False, "invalidReason": NESTED_GAME_DIR,
+                            "hidden": child.name.casefold() in hidden, "mtime": 0, "lastPlayed": 0})
             continue
         jar = child / (child.name + ".json")
         if not regular_entry(jar):
@@ -3162,7 +3190,7 @@ def make_snapshot(with_status: bool = False) -> dict:
     # retains its last full snapshot on a failed read instead of guessing.
     st = load_settings(strict=True)
     gdir = game_dir(st)
-    versions = scan_versions(gdir, st)
+    rows = scan_versions(gdir, st, diagnostics=True)
     seen = {root_key(gdir)}
     try:
         configured_dirs = json.loads(os.environ.get("MEOW_MC_DIRS") or "null")
@@ -3177,12 +3205,20 @@ def make_snapshot(with_status: bool = False) -> dict:
             if key in seen or not other.is_dir():
                 continue
             seen.add(key)
-            versions.extend(scan_versions(other, st))
+            rows.extend(scan_versions(other, st, diagnostics=True))
         except (OSError, RuntimeError, ValueError):
             continue
+    versions = [v for v in rows if v["valid"]]
+    invalid = [v for v in rows if not v["valid"]]
     selected = str(st.get("selected") or st.get("currentVersion") or "")
-    usable = [v for v in versions if v["valid"] and not v["hidden"]]
-    current = next((v for v in usable if v["id"] == selected and os.path.normcase(v["root"]) == os.path.normcase(str(gdir))), usable[0] if usable else None)
+    selected_root = game_dir(st, use_override=False) if st.get("mcDir") else gdir
+    def is_selected(v):
+        return same_id(v["id"], selected) and same_root(v["root"], selected_root)
+    usable = [v for v in versions if not v["hidden"]]
+    blocked = any(is_selected(v) for v in invalid)
+    current = next((v for v in usable if is_selected(v)), None)
+    if current is None and not blocked:
+        current = usable[0] if usable else None
     acc = active_account(st)
 
     try:
@@ -3235,6 +3271,8 @@ def make_snapshot(with_status: bool = False) -> dict:
         "selected": selected,
         "current": current,
         "versions": versions,
+        "invalidVersions": invalid,
+        "selectionBlocked": blocked,
         "hiddenVersionIds": sorted({str(rec["id"]) for rec in hidden_map(st).values()
                                     if isinstance(rec, dict) and rec.get("id")}),
         "lastPlayed": st.get("lastPlayed") if isinstance(st.get("lastPlayed"), dict) else {},
@@ -3828,6 +3866,7 @@ def _gaps_summary(gaps: list[dict]) -> dict:
     return {"total": len(gaps), "libraries": libs, "assets": assets, "client": client}
 
 
+@_instance_entry_guard
 def verify_version(vid: str) -> dict:
     root = Path(os.getcwd())
     sys.path.insert(0, str(root))
@@ -3913,6 +3952,7 @@ def _repair_horizon(ver, stage) -> dict:
                 "message": f"Horizon 资源修复未完成：{exc}"}
 
 
+@_instance_entry_guard
 def repair_version(vid: str, emit=None, *, checked=None) -> dict:
     """补齐实例缺失的客户端 jar / 库 / 资源。emit 走「百分比|文案」。"""
     root = Path(os.getcwd())
@@ -4053,8 +4093,18 @@ def _auto_java(need: int) -> str:
     candidates = find_java_any(need)
     return str(candidates[0]) if candidates else ""
 
-def install_java(major: int, emit=None) -> dict:
-    """下载并解压一个 Java 运行时（Azul Zulu JRE，放在启动器自己的目录里，不改系统）。emit(text) 报进度。"""
+def java_install_plan(major: int):
+    from ml2 import java as j, java_install
+    vendor = str(load_settings().get("javaVendor") or "zulu").lower()
+    if vendor not in j.VENDORS:
+        vendor = "zulu"
+    if not 1 <= major <= 99:
+        raise ValueError("无效的 Java 大版本。")
+    return {"vendor": vendor, "label": j.vendor_label(vendor),
+            "system": str(java_install.system_parent(vendor) / f"{vendor}-{major}")}
+
+
+def install_java(major: int, choice: dict, emit=None) -> dict:
     from ml2 import java as _javalib
     say = emit or (lambda s: None)
     last = [-10]
@@ -4068,14 +4118,21 @@ def install_java(major: int, emit=None) -> dict:
             say(f"正在下载 Java {major} · {pct}%（{done / 1e6:.0f}/{total / 1e6:.0f} MB）")
 
     try:
-        vendor = str(load_settings().get("javaVendor") or "zulu")
-        path = _javalib.ensure_java(int(major), vendor=vendor, on_log=say, on_progress=on_progress)
+        plan = java_install_plan(major)
+        if choice.get("vendor") != plan["vendor"]:
+            raise _javalib.java_install.InstallError("choice_required", "请重新确认安装位置和发行商。")
+        path = _javalib.ensure_java(int(major), vendor=plan["vendor"], scope=choice.get("scope"),
+                                    directory=choice.get("directory") or "", on_log=say, on_progress=on_progress)
         return {"ok": True, "path": path, "message": f"Java {major} 已就绪。"}
+    except _javalib.java_install.InstallError as exc:
+        return {"ok": False, "code": exc.code, "message": str(exc)}
     except Exception as exc:
-        return {"ok": False, "message": f"下载 Java {major} 失败：{exc}"}
+        return {"ok": False, "code": "install", "message": f"安装 Java {major} 时出错：{exc}"}
 
 
+@_instance_entry_guard  # refuse before acquiring/creating any lock
 @_root_mutation
+@_instance_entry_guard  # including a directory changed while acquiring the lock
 def launch_version(vid: str, emit=None, *, java_once: str = "", offline: bool = False,
                    auto_repair: bool = False) -> dict:
     """启动实例：走 --progress 时逐行吐阶段事件（`序号|短标题|说明`）与日志尾（`› 文本`）。"""
@@ -4201,7 +4258,7 @@ def launch_version(vid: str, emit=None, *, java_once: str = "", offline: bool = 
     log(f"实例 {vid}，推荐 Java {need_java or '未声明'}")
     show_console = os.name == "nt" and _instance_console_enabled(version.dir)
     java = Path(java_path)
-    if os.name == "nt" and java.name.lower() in {"java.exe", "javaw.exe"}:
+    if not java_once and os.name == "nt" and java.name.lower() in {"java.exe", "javaw.exe"}:
         preferred = java.with_name("java.exe" if show_console else "javaw.exe")
         if preferred.is_file():
             java = preferred
@@ -6178,8 +6235,9 @@ def main(argv: list[str]) -> int:
                 print(json.dumps({"ok": False, "message": "没有指定目录。"}, ensure_ascii=False))
                 return 2
             st = load_settings()
-            rows = scan_versions(Path(ddir), st)
-            print(json.dumps({"ok": True, "gameDir": ddir, "versions": rows},
+            rows = scan_versions(Path(ddir), st, diagnostics=True)
+            print(json.dumps({"ok": True, "gameDir": ddir, "versions": [v for v in rows if v["valid"]],
+                              "invalidVersions": [v for v in rows if not v["valid"]]},
                              ensure_ascii=False, separators=(",", ":")))
             return 0
         if "--set-dir" in argv:
@@ -6223,6 +6281,10 @@ def main(argv: list[str]) -> int:
                 auto_repair="--auto-repair" in argv)),
                              ensure_ascii=False, separators=(",", ":")))
             return 0
+        if "--java-install-plan" in argv:
+            i = argv.index("--java-install-plan")
+            _emit_json(java_install_plan(int(argv[i + 1])))
+            return 0
         if "--java-install" in argv:
             idx = argv.index("--java-install")
             raw = argv[idx + 1] if idx + 1 < len(argv) else ""
@@ -6235,7 +6297,8 @@ def main(argv: list[str]) -> int:
                 if want_progress:
                     _emit_json({"stage": text})
 
-            print(json.dumps(install_java(int(raw), emit_java if want_progress else None),
+            choice = decode_json_arg(argv[idx + 2]) if idx + 2 < len(argv) else {}
+            print(json.dumps(install_java(int(raw), choice, emit_java if want_progress else None),
                              ensure_ascii=False, separators=(",", ":")))
             return 0
         if "--verify-version" in argv:

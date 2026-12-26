@@ -5,6 +5,9 @@ from pathlib import Path
 from zipfile import ZipFile
 
 INSTANCE="1.20.1-CI-UI-Fixture"
+NESTED="CI-Nested-Pack"
+NESTED_HINT=("此实例包含嵌套的游戏目录，无法直接启动。请将包含该 .minecraft 的文件夹"
+             "移至其他目录，再在实例管理中添加其中的 .minecraft 游戏目录。")
 WORLD="CI-Fixture-World"
 MOD="CI Fixture Mod"
 PACK="CI-Fixture-Resource.zip"
@@ -12,7 +15,7 @@ SHADER="CI-Fixture-Shader.zip"
 SHOT="CI-Fixture-Not-Gameplay.png"
 
 
-def seed(exe:Path):
+def fixture_root(exe:Path):
     # Called only after the normal OOBE has chosen/saved a directory on a guarded
     # fresh hosted account. Never overwrite or import existing user data.
     prefs=Path(os.environ["LOCALAPPDATA"])/"MeowLauncher.WinUI"/"app.json"
@@ -27,6 +30,23 @@ def seed(exe:Path):
     root=selected/"versions"
     if root.is_symlink() or root.resolve().parent!=selected:
         raise ValueError("Linked fixture target")
+    return root
+
+
+def seed_nested(exe:Path):
+    wrapper=fixture_root(exe)/NESTED
+    wrapper.mkdir(exist_ok=False)
+    # Plausible outer profile AND a nested .minecraft/versions tree. A valid
+    # sibling already exists; the wrapper must remain visible, never selectable.
+    (wrapper/(NESTED+".json")).write_text(json.dumps({"id":NESTED,"type":"release"}),encoding="utf8")
+    inner=wrapper/".minecraft"/"versions"/"CI-Inner"
+    inner.mkdir(parents=True)
+    (inner/"CI-Inner.json").write_text('{"id":"CI-Inner"}',encoding="utf8")
+    return {"outer":NESTED,"inner":"CI-Inner","meaning":"Nested-directory fixture, no game binaries."}
+
+
+def seed(exe:Path):
+    root=fixture_root(exe)
     v=root/INSTANCE
     v.mkdir(parents=True,exist_ok=False)
     metadata={"id":INSTANCE,"inheritsFrom":"1.20.1","clientVersion":"1.20.1","type":"release",

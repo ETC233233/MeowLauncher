@@ -628,7 +628,7 @@ public sealed partial class HomePage : Page
         var resolved = InstanceSelection.Resolve(snapshot, App.MainWindow?.Preferences);
         _continueSelectedId = resolved?.Id ?? "";
 
-        var current = resolved ?? snapshot.Current;
+        var current = resolved;
         var cover = ResolveContinueCover(snapshot, current);
         ContinueCover.Source = cover;
         if (current is null)
@@ -834,11 +834,11 @@ public sealed partial class HomePage : Page
         var version = _snapshot?.Versions.FirstOrDefault(v =>
             string.Equals(v.Id, id, StringComparison.OrdinalIgnoreCase)
             && (root.Length == 0 || string.Equals(v.Root, root, StringComparison.OrdinalIgnoreCase)));
-        if (InstanceSelection.Same(version, _snapshot?.Current)) return;
+        if (InstanceSelection.Same(version, _snapshot?.Current) && version?.HasNestedDirectory() != true) return;
         if (version is null) return;
         try
         {
-            var (ok, message) = await InstanceSelection.SelectAsync(version);   // 乐观更新 + 写后端 + 失败回滚，都在服务里
+            var (ok, message) = await InstanceSelection.SelectAsync(version);
             if (!ok) { ShowToast(InfoBarSeverity.Warning, "切换失败", message); return; }
             ShowToast(InfoBarSeverity.Success, "已切换", $"当前实例已切到 {id}");
         }
@@ -1034,9 +1034,12 @@ public sealed partial class HomePage : Page
         if (string.IsNullOrWhiteSpace(versionId) || _launching) return;
         var version = InstanceSelection.Resolve(_snapshot, App.MainWindow?.Preferences);
         if (version?.Id != versionId || (targetRoot.Length > 0 && !string.Equals(version?.Root, targetRoot, StringComparison.OrdinalIgnoreCase)))
-            version = _snapshot?.Versions.FirstOrDefault(v =>
-                string.Equals(v.Id, versionId, StringComparison.OrdinalIgnoreCase)
-                && (targetRoot.Length == 0 || string.Equals(v.Root, targetRoot, StringComparison.OrdinalIgnoreCase)));
+            version = InstanceSelection.Find(_snapshot, versionId, targetRoot);
+        if (version is null || version.HasNestedDirectory())
+        {
+            ShowToast(InfoBarSeverity.Warning, "无法启动", version is null ? "请在实例管理中重新选择可用实例。" : VersionInfo.NestedHint);
+            return;
+        }
         var root = string.IsNullOrWhiteSpace(targetRoot) ? version?.Root ?? "" : targetRoot;
         if (GameSessions.IsRunning(versionId, root))
         {

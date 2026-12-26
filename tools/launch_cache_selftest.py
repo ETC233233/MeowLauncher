@@ -81,6 +81,20 @@ class LaunchCache(unittest.TestCase):
         self.download.assert_not_called()
         self.assertEqual([s.split("|")[-1] for s in events if s.startswith("3|")], ["等待游戏窗口"])
 
+    def test_recovery_retries_with_exact_selected_exe_and_original_instance(self):
+        self.fixture()
+        runtime = self.root / "自定义运行时" / "bin"
+        runtime.mkdir(parents=True)
+        returned = runtime / "java.exe"
+        returned.write_bytes(b"fixture")
+        (runtime / "javaw.exe").write_bytes(b"not selected")
+        with patch.object(sidecar, "_auto_java", side_effect=AssertionError("must not rediscover")):
+            self.assertTrue(sidecar.launch_version("test", java_once=str(returned))["ok"])
+        version, options = self.launcher.call_args.args
+        self.assertEqual(version.dir, self.root / "versions" / "test")
+        self.assertEqual(options.java, returned)
+        self.assertEqual(options.version_id, "test")
+
     def test_same_size_corruption_requires_verified_repair(self):
         path = self.fixture(corrupt=True)
         self.download.side_effect = lambda url, dest, **kw: dest.write_bytes(b"asset")

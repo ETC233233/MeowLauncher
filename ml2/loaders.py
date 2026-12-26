@@ -328,8 +328,7 @@ def _java_for_installer(mc_version: str, on_log) -> str:
         got = javalib.find_java_any(major)
         if got:
             return str(got[0])
-    on_log("[提示] 本机没有可用 Java，正在自动下载 Java 17…")
-    return javalib.ensure_java(17, on_log=on_log)
+    raise RuntimeError("加载器需要 Java。请在设置 → Java 管理中安装 Java 17 后重试。")
 
 
 _FORGE_TTL = 300

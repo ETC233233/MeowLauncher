@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 
 from routes import gates, routes, scope, public_beta_routes
 from startup_diagnostics import snapshot
-from local_fixture import seed
+from local_fixture import seed, seed_nested
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -337,7 +337,7 @@ class Desktop:
         for selector in selectors.split("|"):
             try: self.find(selector,2)
             except NoControl: continue
-            raise Blocked("Unexpected public doctor entry visible: "+selector)
+            raise Blocked("Unexpected control visible: "+selector)
 
     def public_failed_task_gate(self,fixture_id):
         # Require a visible *failed task row*, not just the drawer/chip.
@@ -715,6 +715,8 @@ def main():
                         ui.home_edit_action(click,marker,row_,a.out,True)
                     elif click=="FIXTURE":
                         report["local_fixture"]=seed(exe)
+                    elif click=="NESTED_FIXTURE":
+                        report["nested_fixture"]=seed_nested(exe)
                     elif click=="RESIZE_HOME":
                         row_["native_resize"]=ui.resize_home()
                     else:
@@ -748,6 +750,11 @@ def main():
                 if slug=="get-online" or (slug.startswith("online-") and slug not in {"online-project-detail","online-source-menu"}):
                     ui.online_terminal()
                 ui.marker(marker,45 if phase.startswith(("oobe","download","online")) else 25)
+                if slug in {"fixture-nested-row","fixture-nested-hint"}:
+                    ui.assert_absent("CI-Inner|查看实例日志|#DetailLaunch")
+                    row_["nested_directory_gate"]={"inner_profile_imported":False,"instance_details_visible":False}
+                if slug in {"java-install-system-choice", "java-install-custom-choice"}:
+                    row_["java_destination_choice"]={"scope":"system" if slug.endswith("system-choice") else "custom", "download_or_elevation_started":False}
                 if channel=="beta" and slug in {"instance-mods","fixture-mods"}:
                     ui.assert_absent("Meow Doctor 诊断当前实例|Meow Doctor|#DoctorButton")
                     row_["public_doctor_gate"]={"entry":"empty instance" if slug=="instance-mods" else "populated fixture instance","doctor_entry_visible":False}
@@ -766,6 +773,9 @@ def main():
                     ui.restore_home()
                 elif after:
                     ui.click(after)
+                    if slug=="java-install-custom-choice":
+                        ui.marker("#JavaManageDialog&&@Button:关闭",15)
+                        ui.click("@Button:关闭")
                     if slug=="account-offline-skin":
                         ui.marker("皮肤与披风&&MeowGuest")
                 if row_.get("skin_preview_mode") in {"error", "static-head-fallback"}:

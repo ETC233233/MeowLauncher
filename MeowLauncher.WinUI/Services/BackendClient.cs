@@ -138,6 +138,9 @@ public sealed partial class BackendClient
 
     public async Task<BackendResult> LaunchAsync(string versionId, IProgress<string>? progress = null, string root = "", string? taskId = null)
     {
+        if (string.IsNullOrWhiteSpace(root))
+            root = App.MainWindow?.Snapshot?.Current?.Root
+                ?? GameDirectoryResolver.Resolve(App.MainWindow?.Preferences ?? AppPreferencesStore.Load()).FirstOrDefault() ?? "";
         var first = await LaunchOnceAsync(versionId, progress, root, taskId: taskId);
         if (TaskCenter.IsCancelled(taskId)) return first;
         if (first.NeedJava < 0)
@@ -146,30 +149,53 @@ public sealed partial class BackendClient
             if (path is null) return first;
             return await LaunchOnceAsync(versionId, progress, root, path, taskId);
         }
-        if (first.NeedJava > 0 && await JavaGuide.OfferInstallAsync(first.NeedJava))
+        if (first.NeedJava > 0)
         {
-            return await LaunchOnceAsync(versionId, progress, root, taskId: taskId);
+            return await JavaInstallContinuation.RetryAsync(first.NeedJava, versionId, root, JavaGuide.OfferInstallAsync,
+                () => TaskCenter.IsCancelled(taskId),
+                (id, gameRoot, path) => LaunchOnceAsync(id, progress, gameRoot, path, taskId))
+                ?? new BackendResult(false, "未继续安装 Java，游戏没有启动。");
         }
         return first;
     }
 
-    public async Task<(bool Ok, string Message)> InstallJavaAsync(int major, IProgress<string>? progress = null)
+    internal sealed record JavaPlan(string Vendor, string Label, string System);
+    internal sealed record JavaInstallResult(bool Ok, string? Path, string? Code, string Message);
+
+    internal async Task<JavaPlan> GetJavaInstallPlanAsync(int major)
     {
-        var args = $"--java-install {major}" + (progress is null ? "" : " --progress");
+        var run = await RunAsync($"--java-install-plan {major}", TimeSpan.FromSeconds(30));
+        if (!run.Success) throw new IOException(run.Error);
+        var plan = JsonSerializer.Deserialize<JavaPlan>(run.Output.Trim(), JsonOptions);
+        if (plan is null || string.IsNullOrWhiteSpace(plan.Vendor) || !Path.IsPathFullyQualified(plan.System))
+            throw new IOException("未能确定 Java 安装目录。");
+        return plan;
+    }
+
+    internal async Task<JavaInstallResult> InstallJavaAsync(int major, JavaPlan plan, string scope,
+        string directory, IProgress<string>? progress = null)
+    {
+        var choice = Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(new { vendor = plan.Vendor, scope, directory }));
+        var args = $"--java-install {major} {choice}" + (progress is null ? "" : " --progress");
         var result = await RunAsync(args, TimeSpan.FromMinutes(15), progress is null ? null : stage => progress.Report(stage));
-        if (!result.Success) return (false, result.Error);
+        if (!result.Success) return new(false, null, "backend", result.Error);
         try
         {
-            using var doc = JsonDocument.Parse(result.Output.Trim());
-            var r = doc.RootElement;
-            var ok = r.TryGetProperty("ok", out var o) && o.GetBoolean();
-            var msg = r.TryGetProperty("message", out var m) ? m.GetString() ?? "" : "";
-            return (ok, msg);
+            return JsonSerializer.Deserialize<JavaInstallResult>(result.Output.Trim(), JsonOptions)
+                ?? new(false, null, "backend", "未收到安装结果。");
         }
-        catch (Exception ex)
-        {
-            return (false, $"无法解析下载结果：{ex.Message}");
-        }
+        catch (JsonException ex) { return new(false, null, "backend", $"无法读取安装结果：{ex.Message}"); }
+    }
+
+    private async Task<BackendResult?> CheckLoaderJavaAsync(string kind, string? taskId)
+    {
+        if (!string.Equals(kind, "forge", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(kind, "neoforge", StringComparison.OrdinalIgnoreCase)) return null;
+        var scan = await GetJavaScanAsync();
+        if (!scan.Ok) return new(false, scan.Message);
+        if (scan.Items.Any(item => item.Major is 8 or 17 or 21 or 25)) return null;
+        return !TaskCenter.IsCancelled(taskId) && await JavaGuide.OfferInstallAsync(17) is not null
+            && !TaskCenter.IsCancelled(taskId) ? null : new(false, "未安装 Java，已取消加载器安装。");
     }
 
     private async Task<BackendResult> LaunchOnceAsync(string versionId, IProgress<string>? progress, string root,
@@ -1361,6 +1387,7 @@ public sealed partial class BackendClient
     public async Task<BackendResult> InstallInstanceLoaderAsync(string id, string kind, string version,
         string root, string apiProject = "", string apiVersion = "", IProgress<string>? progress = null, string? taskId = null)
     {
+        if (await CheckLoaderJavaAsync(kind, taskId) is { } stopped) return stopped;
         var payload = Convert.ToBase64String(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
         {
             id, kind, version, apiProject, apiVersion,
@@ -1380,6 +1407,7 @@ public sealed partial class BackendClient
             return new BackendResult(false, "没有指定要安装的版本。");
         }
 
+        if (await CheckLoaderJavaAsync(loader, taskId) is { } stopped) return stopped;
         var args = $"--install-version \"{versionId}\" {loader}";
         if (!string.IsNullOrWhiteSpace(loaderVersion)) args += $" {loaderVersion}";
         if (withPrereq) args += " --prereq";

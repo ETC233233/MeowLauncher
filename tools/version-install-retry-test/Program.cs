@@ -40,3 +40,40 @@ try
     Console.WriteLine("Passed: dispatcher replay, backend arguments, isolated task IDs, missing root");
 }
 finally { fixture.Delete(true); }
+
+var tempJava = Directory.CreateTempSubdirectory();
+try
+{
+    var customDir = Directory.CreateDirectory(Path.Combine(tempJava.FullName, "我的 Java 17"));
+    var java = Path.Combine(customDir.FullName, "java.exe");
+    File.WriteAllBytes(java, new byte[] { 1 });
+    var prefs = Path.Combine(tempJava.FullName, "app.json");
+    var paths = new List<string>();
+    bool SaveJava() => JavaInstallContinuation.Register(java, paths,
+        () => File.WriteAllText(prefs, System.Text.Json.JsonSerializer.Serialize(new { JavaRuntimePaths = paths })),
+        p => System.Text.Json.JsonDocument.Parse(File.ReadAllText(prefs)).RootElement.GetProperty("JavaRuntimePaths")
+                .EnumerateArray().Any(row => row.GetString() == p));
+    Check(SaveJava() && SaveJava() && paths.Count == 1, "Persist and deduplicate the exact path");
+    var failed = new List<string>();
+    Check(!JavaInstallContinuation.Register(java, failed, () => { }, _ => false) && failed.Count == 0,
+        "Do not claim success on failed save");
+    var activeRoot = customDir.FullName;
+    async Task<string?> Choose(int major) { await Task.Yield(); activeRoot = tempJava.FullName; return major == 17 ? java : null; }
+    int launches = 0;
+    Task<string> Launch(string id, string dir, string exe)
+    {
+        launches++;
+        Check(id == "forge" && dir == customDir.FullName && dir != activeRoot && exe == java,
+            "Selection change must not redirect the resumed game or rediscover another Java");
+        return Task.FromResult("launched");
+    }
+    Check(await JavaInstallContinuation.RetryAsync(17, "forge", activeRoot, Choose, () => false, Launch) == "launched",
+        "Return launch result");
+    Check(await JavaInstallContinuation.RetryAsync(21, "forge", customDir.FullName, Choose, () => false, Launch) == null,
+        "Cancel must not retry");
+    int checks = 0;
+    Check(await JavaInstallContinuation.RetryAsync(17, "forge", customDir.FullName, Choose, () => ++checks > 1, Launch) == null
+        && launches == 1, "A task cancelled while choosing Java must not launch");
+    Console.WriteLine("Passed: custom Java registration, readback, pinned retry, cancellation");
+}
+finally { tempJava.Delete(true); }

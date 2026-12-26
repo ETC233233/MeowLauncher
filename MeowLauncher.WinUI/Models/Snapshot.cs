@@ -12,6 +12,9 @@ public sealed class Snapshot
     public string GameDir { get; set; } = "";
     public VersionInfo? Current { get; set; }
     public List<VersionInfo> Versions { get; set; } = new();
+    // Management diagnostics only. Never feed these rows to ordinary instance pickers.
+    public List<VersionInfo> InvalidVersions { get; set; } = new();
+    public bool SelectionBlocked { get; set; }
     public List<string> HiddenVersionIds { get; set; } = new();
     public MemoryInfo? Memory { get; set; }
     public ShotInfo? Shots { get; set; }
@@ -83,6 +86,25 @@ public sealed class VersionInfo
     public long LastPlayed { get; set; }
     public bool Valid { get; set; } = true;
     public bool Hidden { get; set; }
+    public string InvalidReason { get; set; } = "";
+    public const string NestedReason = "NESTED_GAME_DIR";
+    public const string NestedHint = "此实例包含嵌套的游戏目录，无法直接启动。请将包含该 .minecraft 的文件夹移至其他目录，再在实例管理中添加其中的 .minecraft 游戏目录。";
+    public bool IsNested => InvalidReason == NestedReason;
+
+    // A previously valid snapshot can be stale after a user extracts a pack.
+    // Check only the immediate marker, not any profiles or content underneath.
+    public bool HasNestedDirectory()
+    {
+        if (IsNested) return true;
+        if (string.IsNullOrWhiteSpace(Path)) return false;
+        try
+        {
+            var attrs = File.GetAttributes(System.IO.Path.Combine(Path, ".minecraft"));
+            return (attrs & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0;
+        }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+    }
 
     /// <summary>由页面在加载快照时标记，用于在列表里标出当前实例。</summary>
     public bool IsCurrent { get; set; }

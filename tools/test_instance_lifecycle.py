@@ -59,6 +59,79 @@ class Lifecycle(unittest.TestCase):
         self.assertCountEqual([(v["id"], Path(v["root"])) for v in result["versions"]],
                               [("same", self.a), ("same", self.b)])
 
+    def test_nested_wrapper_is_management_only_not_a_second_root(self):
+        self.profile("normal")
+        wrapper = self.profile("pack", libraries=[{"name": "net.minecraftforge:forge:1.20"}])
+        inner = wrapper / ".minecraft"
+        self.profile("inner-only", inner)
+        self.profile("pack", self.b)
+        # Even a wrapper without an outer JSON must be visible in management.
+        (self.a / "versions" / "bare" / ".minecraft").mkdir(parents=True)
+        self.save({"mcDir": str(self.a), "selected": "pack", "mcDirs": [str(self.a), str(self.b)]})
+        scan = self.cli("--scan-dir", str(self.a))
+        self.assertEqual([v["id"] for v in scan["versions"]], ["normal"])
+        self.assertCountEqual([v["id"] for v in scan["invalidVersions"]], ["pack", "bare"])
+        for row in scan["invalidVersions"]:
+            self.assertFalse(row["valid"])
+            self.assertEqual(row["invalidReason"], "NESTED_GAME_DIR")
+            self.assertNotIn("loader", row)
+        snap = self.cli("--snapshot")
+        self.assertTrue(snap["selectionBlocked"], snap)
+        self.assertIsNone(snap["current"])
+        self.assertCountEqual([(Path(v["root"]), v["id"]) for v in snap["versions"]],
+                              [(self.a, "normal"), (self.b, "pack")])
+        # User chooses the other valid root explicitly; same ID is not itself an error.
+        with patch.dict(os.environ, MEOW_MC_DIR=str(self.b)):
+            self.assertTrue(self.cli("--select-version", "pack")["ok"])
+            self.assertEqual(Path(self.cli("--snapshot")["current"]["root"]), self.b)
+        moved = self.tmp / "relocated pack"
+        wrapper.rename(moved)
+        chosen = moved / ".minecraft"
+        self.assertTrue(self.cli("--set-dir", str(chosen))["ok"])
+        with patch.dict(os.environ, MEOW_MC_DIR=str(chosen)):
+            self.assertTrue(self.cli("--select-version", "inner-only")["ok"])
+            self.assertEqual(Path(self.cli("--snapshot")["current"]["root"]), chosen)
+
+    def test_old_snapshot_and_checked_repair_cannot_bypass_new_nested_marker(self):
+        wrapper = self.profile("looks-valid", mainClass="example.Main", libraries=[])
+        self.save({"mcDir": str(self.a), "selected": "looks-valid"})
+        self.assertEqual(self.cli("--snapshot")["current"]["id"], "looks-valid")
+        cached = core.Version(self.a, "looks-valid")
+        self.profile("private-inner", wrapper / ".minecraft")
+        def contents():
+            return {p.relative_to(self.tmp): (p.stat().st_mtime_ns, p.read_bytes()) if p.is_file()
+                    else None for p in self.tmp.rglob("*")}
+        before = contents()
+        for args in [("--verify-version",), ("--repair-version",), ("--select-version",), ("--launch",)]:
+            result = self.cli(*args, "looks-valid", "--auto-repair", "--progress")
+            self.assertFalse(result["ok"], result)
+            self.assertFalse(result["clean"])
+            self.assertEqual(result["errorCode"], "NESTED_GAME_DIR")
+            self.assertEqual(result["message"], sidecar.NESTED_GAME_DIR_HINT)
+        with patch.object(core.Version, "_read_profile", side_effect=AssertionError("read profile")), \
+                patch.object(sidecar, "_version_file_gaps", side_effect=AssertionError("ran verification")), \
+                patch.object(sidecar, "_prune_running", side_effect=AssertionError("ran launch")):
+            self.assertFalse(sidecar.repair_version("looks-valid", checked={"version": cached, "gaps": []})["ok"])
+            with self.assertRaises(sidecar.NestedGameDirectoryError):
+                core.Version(self.a, "looks-valid")
+            with self.assertRaises(sidecar.NestedGameDirectoryError):
+                isolation.run_dir_for(self.a, "looks-valid")
+            self.assertFalse(sidecar.launch_version("looks-valid", auto_repair=True)["ok"])
+        self.assertEqual(before, contents(), "Refusal must not change settings, create a lock, or touch game files")
+
+    def test_scan_refuses_wrapper_without_opening_outer_or_inner_profile(self):
+        wrapper = self.profile("wrap")
+        self.profile("other", wrapper / ".minecraft")
+        with patch("builtins.open", side_effect=AssertionError("opened profile")), \
+                patch.object(Path, "read_text", side_effect=AssertionError("read profile")):
+            rows = sidecar.scan_versions(self.a, {}, diagnostics=True)
+            self.assertEqual([(r["id"], r["valid"]) for r in rows], [("wrap", False)])
+        # Only the immediate instance/.minecraft marker counts; never recurse
+        # into e.g. a saved backup in a valid instance.
+        valid = self.profile("vanilla")
+        self.profile("backup", valid / "backups" / ".minecraft")
+        self.assertEqual([v["id"] for v in self.cli("--scan-dir", str(self.a))["versions"]], ["vanilla"])
+
     def test_alias_root_legacy_keys_and_java_survive_rename(self):
         self.profile("old")
         alias = self.tmp / "alias"

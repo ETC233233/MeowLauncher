@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 from pathlib import Path
 
 _BAD = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
@@ -34,6 +35,25 @@ def same_id(a: str, b: str) -> bool:
     return os.path.normcase(str(a)) == os.path.normcase(str(b))
 
 
+NESTED_GAME_DIR = "NESTED_GAME_DIR"
+NESTED_GAME_DIR_HINT = ("此实例包含嵌套的游戏目录，无法直接启动。请将包含该 .minecraft 的文件夹"
+                        "移至其他目录，再在实例管理中添加其中的 .minecraft 游戏目录。")
+
+
+class NestedGameDirectoryError(ValueError):
+    pass
+
+
+def contains_nested_game_dir(candidate: Path) -> bool:
+    """Inspect just the direct marker, never traverse into the imported game."""
+    try:
+        info = (candidate / ".minecraft").lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return (stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode)
+            or bool(getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT))
+
+
 def instance_dir(root: Path | str, name: str) -> Path:
     """Return only a direct instance child; never follow a linked instance."""
     if not valid_id(name):
@@ -45,12 +65,13 @@ def instance_dir(root: Path | str, name: str) -> Path:
     if (linked(base) or linked(candidate)
             or candidate.resolve() != base.resolve() / name):
         raise ValueError("实例目录是链接或不在游戏目录中。")
+    if contains_nested_game_dir(candidate):
+        raise NestedGameDirectoryError(NESTED_GAME_DIR_HINT)
     return candidate
 
 
 def linked(path: Path) -> bool:
     """Detect symlinks (including dangling ones) and Windows junctions."""
-    import stat
     try:
         info = path.lstat()
     except FileNotFoundError:

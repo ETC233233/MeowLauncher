@@ -2,7 +2,7 @@
 # = AutomationId, + = selected RadioButton/ToggleButton, | separates equivalent locators.
 A branch can fail without suppressing independent branches.
 """
-from local_fixture import INSTANCE, MOD, PACK, SHADER, WORLD, SHOT
+from local_fixture import INSTANCE, NESTED, NESTED_HINT, MOD, PACK, SHADER, WORLD, SHOT
 
 # phase, route id, clicks, marker, optional return action. No hidden routes/JS/credentials.
 def row(phase, slug, clicks, mark, after=None):
@@ -45,6 +45,8 @@ routes += [
     row("settings-appearance", "settings-appearance", "#NavSettings;外观设置", "主题模式"),
     row("settings-game", "settings-game", "#NavSettings;游戏与进程设置", "Java 管理…|Java 运行时"),
     row("settings-java", "java-manager", "#NavSettings;游戏与进程设置;Java 管理…", "关闭", "关闭"),
+    row("settings-java", "java-install-system-choice", "#NavSettings;游戏与进程设置;Java 管理…;下载所选 Java…", "+#JavaInstallSystemDestination&&@Button:安装到系统目录"),
+    row("settings-java", "java-install-custom-choice", "#JavaInstallCustomDestination", "+#JavaInstallCustomDestination&&@Button:选择文件夹…", "@Button:取消"),
     row("settings-network", "settings-network", "#NavSettings;下载与网络设置", "网络代理|CurseForge Key"),
     row("settings-about", "settings-about", "#NavSettings;关于与更新", "开始新手引导"),
     row("account", "account", "#NavAccount", "添加账户"),
@@ -59,6 +61,8 @@ routes += [
     row("settings-appearance-reset", "settings-appearance-reset-dialog", "#NavSettings;外观设置;SCROLL_TO:恢复默认外观", "@Button:取消", "取消"),
     row("settings-reset", "settings-reset-dialog", "#NavSettings;关于与更新;SCROLL_TO:@Button:重置设置", "@Button:取消&&恢复默认设置", "取消"),
     row("fixture-list", "fixture-versions", "FIXTURE;#NavInstance;打开全部实例;重新扫描本地实例;#NavInstance;打开全部实例", INSTANCE+"&&返回实例"),
+    row("fixture-nested", "fixture-nested-row", "NESTED_FIXTURE;重新扫描本地实例", NESTED+"，嵌套目录|"+NESTED+"&&嵌套目录|"+NESTED+"，嵌套目录&&"+INSTANCE),
+    row("fixture-nested", "fixture-nested-hint", NESTED+"，嵌套目录|"+NESTED, NESTED_HINT+"&&@Button:知道了", "@Button:知道了"),
     row("fixture-detail", "fixture-version-details", "#NavInstance;打开全部实例;"+INSTANCE, "查看实例日志", "?设为当前实例"),
     row("fixture-detail", "fixture-rename-dialog", "重命名实例", "@Button:取消", "取消"),
     row("fixture-detail", "fixture-archive-dialog", "归档实例", "@Button:取消", "取消"),
@@ -94,7 +98,7 @@ scope = {
     "UI-06": (["download-detail","download-detail-controls"], "Requires reachable real catalogue/loader metadata; actual install and change not claimed."),
     "UI-07": (["online","online-source-menu"], "Live provider results, source choices, sorting, pagination, install state."),
     "UI-08": (["online-detail"], "Requires reachable public project; project install not claimed."),
-    "UI-09": (["versions","fixture-list","fixture-detail"], "Populated multi-root inventory, switching, rename/hide/archive and persisted results."),
+    "UI-09": (["versions","fixture-list","fixture-detail","fixture-nested"], "Populated multi-root inventory, switching, rename/hide/archive and persisted results."),
     "UI-10": (["fixture-detail"], "Needs valid and broken disposable game instances, Java, local logs and a running game."),
     "UI-11": (["instance","fixture-mods"], "Populated enabled/disabled mods and scoped mutation/recovery."),
     "UI-12": (["assets","fixture-assets-packs","fixture-assets-shaders","fixture-assets-worlds","fixture-assets-shots"], "Populated isolated/global resource packs, shaders, worlds, screenshots and datapacks."),

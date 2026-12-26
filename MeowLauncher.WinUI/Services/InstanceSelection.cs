@@ -4,13 +4,13 @@ namespace MeowLauncher.WinUI.Services;
 
 /// <summary>
 /// 「当前实例」唯一的切换入口。首页、版本页、搜索、实例页顶栏都走这里：
-/// 先乐观更新快照与偏好并通知界面，再写后端，失败整体回滚。
+/// 后端从磁盘确认目标可用后，才更新快照与偏好。
 /// 以前这段逻辑在 HomePage.SelectContinueInstance 和 VersionsPage.SwitchInstance_Click 各写一份，
 /// 且只按 Id 比较，多游戏目录下同名实例会互相顶掉。
 /// </summary>
 public static class InstanceSelection
 {
-    /// <summary>当前实例变化（含回滚）。在调用方所在线程触发，调用方应在 UI 线程。</summary>
+    /// <summary>当前实例成功切换后在调用方的 UI 线程触发。</summary>
     public static event Action<VersionInfo>? Changed;
 
     public static string Key(string root, string id) =>
@@ -31,12 +31,15 @@ public static class InstanceSelection
     {
         if (snapshot is null) return null;
         var current = snapshot.Current;
-        if (id.Length == 0 && root.Length == 0 && current is not null) return current;
+        if (id.Length == 0 && root.Length == 0 && current is { Valid: true, Hidden: false }) return current;
+        if (root.Length == 0 && snapshot.SelectionBlocked
+            && (id.Length == 0 || id.Equals(snapshot.Selected, StringComparison.OrdinalIgnoreCase))) return null;
         if (id.Length == 0) id = snapshot.Selected;
         if (id.Length == 0) return null;
-        bool Matches(VersionInfo entry) => entry.Id.Equals(id, StringComparison.OrdinalIgnoreCase)
+        bool Matches(VersionInfo entry) => entry.Valid && !entry.Hidden && entry.Id.Equals(id, StringComparison.OrdinalIgnoreCase)
             && (root.Length == 0 || SameRoot(entry.Root, root));
         if (current is not null && Matches(current)) return current;
+        if (root.Length == 0 && snapshot.InvalidVersions.Any(v => v.Id.Equals(id, StringComparison.OrdinalIgnoreCase))) return null;
         var matches = snapshot.Versions.Where(Matches).Take(2).ToArray();
         return matches.Length == 1 ? matches[0] : null;
     }
@@ -46,34 +49,15 @@ public static class InstanceSelection
         var main = App.MainWindow;
         var snapshot = main?.Snapshot;
         var prefs = main?.Preferences;
-        if (Same(snapshot?.Current, target)) return (true, "");
-
-        var prevCurrent = snapshot?.Current;
-        var prevSelected = snapshot?.Selected ?? "";
-        var prevId = prefs?.HomeSelectedInstance ?? "";
-        var prevRoot = prefs?.HomeSelectedRoot ?? "";
-
+        if (target.HasNestedDirectory()) return (false, VersionInfo.NestedHint);
+        if (!target.Valid || target.Hidden) return (false, "此实例不可用。");
+        // Even an already-selected instance can have changed since the last scan.
+        var result = await App.Backend.SelectVersionAsync(target.Id, target.Root);
+        if (!result.Ok) return (false, result.Message);
+        if (snapshot is not null) snapshot.SelectionBlocked = false;
         Apply(snapshot, prefs, target.Id, target.Root, target);
         Changed?.Invoke(target);
-
-        var result = await App.Backend.SelectVersionAsync(target.Id, target.Root);
-        if (result.Ok) return (true, "");
-
-        // 后端没写成：整体退回，避免「看着切了、重开又变回去」。
-        if (snapshot is not null)
-        {
-            foreach (var v in snapshot.Versions) v.IsCurrent = Same(v, prevCurrent);
-            snapshot.Selected = prevSelected;
-            snapshot.Current = prevCurrent;
-        }
-        if (prefs is not null)
-        {
-            prefs.HomeSelectedInstance = prevId;
-            prefs.HomeSelectedRoot = prevRoot;
-            AppPreferencesStore.Save(prefs);
-        }
-        if (prevCurrent is not null) Changed?.Invoke(prevCurrent);
-        return (false, result.Message);
+        return (true, "");
     }
 
     private static void Apply(Snapshot? snapshot, AppPreferences? prefs, string id, string root, VersionInfo target)
@@ -101,12 +85,15 @@ public static class InstanceSelection
         var root = GameDirectoryResolver.Normalize(prefs?.HomeSelectedRoot);
         if (id.Length > 0)
         {
+            if (snapshot.InvalidVersions.Any(v => string.Equals(v.Id, id, StringComparison.OrdinalIgnoreCase)
+                && (root.Length == 0 || SameRoot(v.Root, root)))) return null;
             var exact = usable.FirstOrDefault(v => string.Equals(v.Id, id, StringComparison.OrdinalIgnoreCase)
                 && (root.Length == 0 || string.Equals(GameDirectoryResolver.Normalize(v.Root), root, StringComparison.OrdinalIgnoreCase)));
             if (exact is not null) return exact;
-            var byId = usable.FirstOrDefault(v => string.Equals(v.Id, id, StringComparison.OrdinalIgnoreCase));
-            if (byId is not null) return byId;
+            // An explicit saved root never resolves to its namesake in another root.
+            if (root.Length > 0 && usable.Any(v => v.Id.Equals(id, StringComparison.OrdinalIgnoreCase))) return null;
         }
+        if (snapshot.SelectionBlocked) return null;
         return snapshot.Current is { Valid: true, Hidden: false } c ? c : usable.FirstOrDefault();
     }
 }

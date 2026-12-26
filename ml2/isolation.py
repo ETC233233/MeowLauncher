@@ -38,7 +38,11 @@ def probe_isolated(mc_dir: Path | str, vid: str) -> bool:
 def is_horizon(mc_dir: Path | str, vid: str, profile: dict | None = None) -> bool:
     """Horizon always passes the version directory as --game-dir and --home."""
     if profile is None:
-        path = Path(mc_dir) / "versions" / vid / f"{vid}.json"
+        if not vid:
+            return False
+        # Do not let stale resource/mod/saves actions resolve a quarantined
+        # wrapper to its parent game root merely because it looks non-isolated.
+        path = instance_dir(mc_dir, vid) / f"{vid}.json"
         try:
             profile = json.loads(path.read_text(encoding="utf-8-sig"))
         except (OSError, ValueError, RecursionError):
