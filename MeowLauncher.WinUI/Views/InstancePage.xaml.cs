@@ -174,6 +174,24 @@ public sealed partial class InstancePage : Page, IPageSearchFilter
         }
         catch { return 0; }
     }
+    private async void Doctor_Click(object sender, RoutedEventArgs e)
+    {
+        var current = App.MainWindow?.Snapshot?.Current;
+        if (current is null || string.IsNullOrWhiteSpace(current.Id))
+        {
+            TaskCenter.PostFeedback(InfoBarSeverity.Informational, "Meow Doctor", "请先选择要检查的实例。");
+            return;
+        }
+        var root = string.IsNullOrWhiteSpace(current.Root) ? App.MainWindow?.Snapshot?.GameDir : current.Root;
+        if (string.IsNullOrWhiteSpace(root))
+        {
+            TaskCenter.PostFeedback(InfoBarSeverity.Warning, "Meow Doctor", "找不到游戏目录，请重新选择实例。");
+            return;
+        }
+        var dialog = new Controls.DoctorDialog(current.Id, root) { XamlRoot = XamlRoot, RequestedTheme = ActualTheme };
+        await dialog.ShowAsync();
+    }
+
     private void AllInstances_Click(object sender, RoutedEventArgs e)
         => App.MainWindow?.Navigate("versions");
 
