@@ -5755,7 +5755,8 @@ def main(argv: list[str]) -> int:
     try:
         if argv[:1] == ["--doctor"]:
             from ml2.doctor import diagnose
-            _emit_json(diagnose(game_dir(load_settings()), argv[1] if len(argv) == 2 else ""))
+            window = (int(argv[2]), int(argv[3])) if len(argv) == 4 else None
+            _emit_json(diagnose(game_dir(load_settings()), argv[1] if len(argv) in (2, 4) else "", window))
             return 0
         if "--launcher-download" in argv:
             # Launcher updates use the same connection pool, routing and segmented engine as game files.

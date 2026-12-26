@@ -36,9 +36,11 @@ public sealed class DoctorReport
 
 public sealed partial class BackendClient
 {
-    public async Task<DoctorReport> DiagnoseAsync(string versionId, string gameRoot)
+    public async Task<DoctorReport> DiagnoseAsync(string versionId, string gameRoot,
+        (DateTimeOffset Start, DateTimeOffset End)? session = null)
     {
-        var result = await RunAsync($"--doctor \"{versionId}\"", TimeSpan.FromSeconds(90), gameDir: gameRoot);
+        var window = session is { } span ? $" {span.Start.ToUnixTimeMilliseconds()} {span.End.ToUnixTimeMilliseconds()}" : "";
+        var result = await RunAsync($"--doctor \"{versionId}\"{window}", TimeSpan.FromSeconds(90), gameDir: gameRoot);
         if (!result.Success) return new DoctorReport { Message = result.Error };
         try
         {

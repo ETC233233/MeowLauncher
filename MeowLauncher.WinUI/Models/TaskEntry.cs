@@ -48,6 +48,10 @@ public class TaskEntry : INotifyPropertyChanged
     /// <summary>完整失败信息（可能含安装器多行输出）；卡片只显示第一行，复制诊断用全文。</summary>
     public string FailureMessage { get; set; } = "";
 
+    // Keep the original launch target even if the user switches instances before opening diagnostics.
+    internal (string Version, string Root, DateTimeOffset Started)? LaunchTarget { get; set; }
+    public Visibility DoctorVisibility => LaunchTarget.HasValue ? Visibility.Visible : Visibility.Collapsed;
+
     public string ErrorCodeText => Failure is null ? "" : $"错误码 {Failure.Code}";
 
     public override string ToString() => Title;
@@ -92,6 +96,7 @@ public class TaskEntry : INotifyPropertyChanged
             _status = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(IsActive));
+            OnPropertyChanged(nameof(DoctorVisibility));
             OnPropertyChanged(nameof(StepsVisibility));
         }
     }

@@ -10,14 +10,19 @@ public sealed partial class DoctorDialog : ContentDialog
     private DoctorReport? _report;
     private readonly string _versionId;
     private readonly string _gameRoot;
+    private readonly (DateTimeOffset Start, DateTimeOffset End)? _session;
     private bool _closed;
 
-    public DoctorDialog(string versionId, string gameRoot)
+    public DoctorDialog(string versionId, string gameRoot,
+        (DateTimeOffset Start, DateTimeOffset End)? session = null)
     {
         InitializeComponent();
         _versionId = versionId;
         _gameRoot = gameRoot;
-        InstanceName.Text = versionId;
+        _session = session;
+        InstanceName.Text = session is { } span
+            ? $"{versionId} · {span.Start:MM-dd HH:mm} 启动（检查当次日志和当前 Mod）"
+            : versionId;
         Opened += async (_, _) => await ScanAsync();
         Closed += (_, _) => _closed = true;
     }
@@ -33,7 +38,7 @@ public sealed partial class DoctorDialog : ContentDialog
         FindingsList.ItemsSource = null;
         try
         {
-            var report = await App.Backend.DiagnoseAsync(_versionId, _gameRoot);
+            var report = await App.Backend.DiagnoseAsync(_versionId, _gameRoot, _session);
             if (_closed) return;
             if (!report.Ok)
             {

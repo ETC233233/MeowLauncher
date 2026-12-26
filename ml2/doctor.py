@@ -25,6 +25,8 @@ _RULES = (
      "系统可用内存可能不足", "关闭占用内存的程序，检查虚拟内存和分配给游戏的内存上限。"),
     ("heap", r"OutOfMemoryError: (?:Java heap space|GC overhead limit exceeded)",
      "Java 堆内存耗尽", "在系统内存允许时适当调高实例内存，或减少资源包和 Mod。"),
+    ("vm_crash", r"EXCEPTION_ACCESS_VIOLATION \(0xc0000005\)|A fatal error has been detected by the Java Runtime Environment",
+     "Java 虚拟机发生本地崩溃", "查看 hs_err_pid 日志的 Problematic frame，检查显卡驱动、Java 运行时与本地库。"),
     ("graphics", r"GLFW error 6554[23]|Pixel format not accelerated|does not support OpenGL",
      "OpenGL 初始化失败", "更新显卡厂商驱动，确认游戏使用支持该版本 OpenGL 的显卡。"),
     ("disk", r"No space left on device|not enough space on the disk|磁盘空间不足",
@@ -35,19 +37,20 @@ _RULES = (
     ("mixin", r"MixinApplyError|MixinTransformerError|InjectionError: Critical injection failure|"
               r"InvalidMixinException",
      "Mixin 注入失败", "检查近期更新的 Mod 是否兼容游戏和加载器，分批禁用以定位冲突。"),
-    ("class_missing", r"(?:Caused by: |Exception in thread [^\n]{0,80})java.lang.(?:NoClassDefFoundError|ClassNotFoundException):",
+    ("class_missing", r"(?:Caused by: |Exception in thread [^\n]{0,80})java\.lang\.(?:NoClassDefFoundError|ClassNotFoundException):",
      "启动时缺少 Java 类", "检查 Mod 依赖和加载器版本，再尝试校验游戏文件。"),
     ("native", r"java\.lang\.UnsatisfiedLinkError|Failed to load library: (?:lwjgl|glfw)",
      "本地库加载失败", "检查 Java 位数与系统架构是否匹配，并校验游戏文件。"),
 )
 
 
-def _latest_log(mc, vid, run, horizon):
+def _latest_log(mc, vid, run, horizon, window):
     """Read the newest applicable evidence, ignoring unmarked shared Java logs."""
     candidates = [(run / "logs/latest.log", "latest.log")]
     if horizon:
         candidates.append((run / "logs/horizon-launch.log", "Horizon 启动日志"))
     else:
+        candidates.extend((path, "JVM 崩溃报告") for path in run.glob("hs_err_pid*.log"))
         parent = Path(os.environ.get("APPDATA") or Path.home()) / core.APP_NAME
         candidates.append((parent / "logs" / (vid + ".log"), "Java 启动日志"))
     reports = run / "crash-reports"
@@ -56,13 +59,15 @@ def _latest_log(mc, vid, run, horizon):
     for path, source in candidates:
         try:
             if path.is_file():
-                ordered.append((path.stat().st_mtime_ns, path, source))
+                stamp = path.stat().st_mtime_ns
+                if window is None or window[0] <= stamp // 1_000_000 <= window[1]:
+                    ordered.append((stamp, path, source))
         except FileNotFoundError:
             continue
     for stamp, path, source in sorted(ordered, reverse=True):
         with path.open("rb") as stream:
             size = stream.seek(0, os.SEEK_END)
-            if source == "崩溃报告":
+            if source.endswith("崩溃报告"):
                 # The exception is near the top, above long lists of installed mods.
                 stream.seek(0)
             else:
@@ -80,7 +85,8 @@ def _latest_log(mc, vid, run, horizon):
     return "", ""
 
 
-def diagnose(mc: Path, vid: str) -> dict:
+def diagnose(mc: Path, vid: str, window: tuple[int, int] | None = None) -> dict:
+    """A failed launch task limits eligible log mtimes to its own [start, end] in Unix ms."""
     if not vid.strip() or vid in (".", "..") or any(c in vid for c in '/\\:"\0'):
         return {"ok": False, "message": "请选择有效的实例。"}
     try:
@@ -112,7 +118,7 @@ def diagnose(mc: Path, vid: str) -> dict:
     run = directory if horizon else isolation.run_dir_for(mc, vid)
     source = ""
     try:
-        source, log = _latest_log(mc, vid, run, horizon)
+        source, log = _latest_log(mc, vid, run, horizon, window)
         for code, pattern, title, advice in _RULES:
             if re.search(pattern, log, re.IGNORECASE):
                 add(code, title, advice)

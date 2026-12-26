@@ -1062,6 +1062,8 @@ public sealed partial class HomePage : Page
 
             // --launch 在同一进程内校验并按需补全，Horizon 由原生工具检查资源。
             if (TaskCenter.IsCancelled(task.Id)) return;
+            if (!string.IsNullOrWhiteSpace(root))
+                task.LaunchTarget = (versionId, root, DateTimeOffset.Now);
             var result = await App.Backend.LaunchAsync(versionId, progress, root: root, taskId: task.Id);
             if (TaskCenter.IsCancelled(task.Id)) return;
             if (result.Ok)

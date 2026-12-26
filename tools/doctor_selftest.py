@@ -56,8 +56,8 @@ class Doctor(unittest.TestCase):
     def codes(self):
         return [x["code"] for x in self.report()["findings"]]
 
-    def cli(self, vid):
-        cmd = [sys.executable, "-X", "utf8", "MeowLauncher.WinUI/Backend/sidecar.py", "--doctor", vid]
+    def cli(self, vid, *window):
+        cmd = [sys.executable, "-X", "utf8", "MeowLauncher.WinUI/Backend/sidecar.py", "--doctor", vid, *map(str, window)]
         result = subprocess.run(cmd, cwd=ROOT, env=dict(os.environ, MEOW_MC_DIR=str(self.mc)),
                                 capture_output=True, check=True, timeout=10)
         return json.loads(result.stdout)
@@ -230,6 +230,20 @@ type="optional"
         (self.logs / "horizon-launch.log").write_bytes(b"MixinApplyError\n[MeowLauncher] stamp\nGLFW error 65542")
         self.assertFalse(self.report()["shared"])
         self.assertEqual(self.codes(), ["graphics"])
+
+    def test_failed_launch_window_ignores_earlier_and_later_runs(self):
+        latest = self.logs / "latest.log"
+        latest.write_text("GLFW error 65543")
+        os.utime(latest, (1700000200, 1700000200))
+        vm = self.directory / "hs_err_pid123.log"
+        vm.write_text("EXCEPTION_ACCESS_VIOLATION (0xc0000005)")
+        os.utime(vm, (1700000100, 1700000100))
+        self.assertEqual(self.codes(), ["graphics"])
+        report = self.cli(self.vid, 1700000099000, 1700000101000)
+        self.assertEqual([f["code"] for f in report["findings"]], ["vm_crash"])
+        report = self.cli(self.vid, 1700000120000, 1700000130000)
+        self.assertFalse(report["logSource"])
+        self.assertEqual(report["total"], 0)
 
     def test_bounded_output(self):
         self.jar("main.jar", fabric("main", depends={f"need_{i}": "*" for i in range(120)}))
