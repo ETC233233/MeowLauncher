@@ -43,8 +43,18 @@ jobs:
         run: |
           python -m pip install pywinauto==0.6.9 pywin32==311 pillow==11.3.0 comtypes==1.4.11 six==1.17.0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Get-Command ffmpeg -ErrorAction Stop
-          Get-Command ffprobe -ErrorAction Stop
+          # The hosted 2025 runner does not currently provide FFmpeg. Install
+          # the pinned, approved Chocolatey static essentials package.
+          choco install ffmpeg --version=8.1.1 --yes --no-progress --source=https://community.chocolatey.org/api/v2/
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $ffbin = Join-Path $env:ChocolateyInstall "bin"
+          $env:PATH = "$ffbin;$env:PATH"
+          Add-Content -Path $env:GITHUB_PATH -Value $ffbin
+          $ffver = & ffmpeg -version | Select-Object -First 1
+          $fpver = & ffprobe -version | Select-Object -First 1
+          if ($ffver -notmatch '^ffmpeg version 8\.1\.1(?:[-\s]|$)' -or $fpver -notmatch '^ffprobe version 8\.1\.1(?:[-\s]|$)') { throw "Unexpected FFmpeg/FFprobe version" }
+          Write-Host $ffver
+          Write-Host $fpver
       - name: Build foreground HWND-only recorder
         shell: cmd
         run: |
