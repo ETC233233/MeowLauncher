@@ -9,7 +9,7 @@ namespace MeowLauncher.WinUI.Controls;
 /// 轻量动效：页面进场、行悬停、图标旋转。全部走 Storyboard/依赖动画，
 /// 时长控制在 160–280ms，避免 WinUI 默认动画那种「弹一下」的廉价感。
 /// </summary>
-public static class Motion
+public static partial class Motion
 {
     private static readonly Windows.UI.ViewManagement.UISettings Ui = new();
 
@@ -22,41 +22,6 @@ public static class Motion
     public static NavigationTransitionInfo Sibling(bool fromRight) => Enabled
         ? new SlideNavigationTransitionInfo { Effect = fromRight ? SlideNavigationTransitionEffect.FromRight : SlideNavigationTransitionEffect.FromLeft }
         : new SuppressNavigationTransitionInfo();
-
-    public static void AttachVisibility(FrameworkElement element, bool active = true)
-    {
-        if (!Enabled || !active)
-        {
-            Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.SetImplicitShowAnimation(element, null);
-            Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.SetImplicitHideAnimation(element, null);
-            var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(element);
-            visual.StopAnimation("Opacity");
-            visual.StopAnimation("Translation");
-            visual.Opacity = 1;
-            visual.Properties.InsertVector3("Translation", System.Numerics.Vector3.Zero);
-            return;
-        }
-        Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.SetIsTranslationEnabled(element, true);
-        var compositor = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(element).Compositor;
-        var show = compositor.CreateScalarKeyFrameAnimation();
-        show.Target = "Opacity";
-        show.InsertKeyFrame(0, 0); show.InsertKeyFrame(1, 1);
-        show.Duration = TimeSpan.FromMilliseconds(83);
-        var move = compositor.CreateVector3KeyFrameAnimation();
-        move.Target = "Translation";
-        move.InsertKeyFrame(0, new System.Numerics.Vector3(0, 8, 0));
-        move.InsertKeyFrame(1, System.Numerics.Vector3.Zero,
-            compositor.CreateCubicBezierEasingFunction(new System.Numerics.Vector2(0, 0), new System.Numerics.Vector2(0, 1)));
-        move.Duration = TimeSpan.FromMilliseconds(167);
-        var showGroup = compositor.CreateAnimationGroup(); showGroup.Add(show); showGroup.Add(move);
-        var hide = compositor.CreateScalarKeyFrameAnimation();
-        hide.Target = "Opacity";
-        hide.InsertKeyFrame(0, 1); hide.InsertKeyFrame(1, 0);
-        hide.Duration = TimeSpan.FromMilliseconds(83);
-        var hideGroup = compositor.CreateAnimationGroup(); hideGroup.Add(hide);
-        Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.SetImplicitShowAnimation(element, showGroup);
-        Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.SetImplicitHideAnimation(element, hideGroup);
-    }
 
     public static void AttachLayout(DependencyObject root, bool active = true)
     {

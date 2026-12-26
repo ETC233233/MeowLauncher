@@ -15,6 +15,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from pathlib import Path
@@ -872,81 +873,35 @@ def _open_once(url: str, timeout: int = 60, proxy: str | None = None):
 RACE_MIN = 4 * 1024 * 1024
 
 
+def _download_temp_path(dest: Path) -> Path:
+    """A private staging filename on the destination filesystem.
+
+    Different sidecars can download the same shared library/object at once.
+    Never let one writer truncate or unlink another writer's partial file.
+    """
+    return dest.parent / f".meow-download-{uuid.uuid4().hex}.part"
+
+
 def _stream_race(urls: list[str], dest: Path,
                  on_progress: Callable[[int, int], None] | None = None, *,
                  verify: Callable[[Path], None] | None = None) -> Path:
-    """同时连两个源，谁先吐数据就用谁，另一个立刻断开。
+    """Race sources for first data, then download with normal verified fallback.
 
-    镜像和官方各有各的快慢（同一文件 bmclapi 有时 0.06 MB/s、官方 4.5 MB/s，反过来也遇到过），
-    猜不如同时试——只在第一个 chunk 到达时决胜负，代价是多花一份连接、多下一小块。
+    Probing first data avoids retaining another source's partial file. A fast
+    source can fail midway, return 404, or fail the hash; try the remaining
+    sources with their own private staging files before declaring failure.
     """
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    parts = [dest.with_name(f"{dest.name}.race{i}") for i in range(len(urls))]
-    started = threading.Event()
-    winner = [-1]
-    total = [0]
-    errs: list[Exception] = []
-    lock = threading.Lock()
-
-    def worker(idx: int, url: str) -> None:
-        r = None
+    best = _race_source(urls, timeout=3.0)
+    last = None
+    for url in list(dict.fromkeys([best, *urls])):
         try:
-            r = _open_url(url, timeout=60)
-            size = int(r.getheader("Content-Length") or 0)
-            with lock:
-                if size:
-                    total[0] = size
-            with open(parts[idx], "wb") as fh:
-                first = True
-                mine = 0
-                while True:
-                    if not first and winner[0] != idx:
-                        return
-                    chunk = r.read(_CHUNK)
-                    if not chunk:
-                        return
-                    if first:
-                        first = False
-                        with lock:
-                            if not started.is_set():
-                                winner[0] = idx
-                                started.set()
-                            elif winner[0] != idx:
-                                return
-                    fh.write(chunk)
-                    mine += len(chunk)
-                    if on_progress is not None and total[0]:
-                        on_progress(min(mine, total[0]), total[0])
-        except Exception as e:  # noqa: BLE001
-            with lock:
-                errs.append(e)
-        finally:
-            if r is not None:
-                try:
-                    r.close()
-                except Exception:
-                    pass
-
-    ths = [threading.Thread(target=worker, args=(i, u), daemon=True) for i, u in enumerate(urls)]
-    for t in ths:
-        t.start()
-    started.wait(timeout=25)
-    for t in ths:
-        t.join()
-    w = winner[0]
-    if w < 0:
-        raise RuntimeError("两个下载源都没连上：" + "; ".join(str(e) for e in errs[:2]))
-    part = parts[w]
-    if verify is not None:
-        verify(part)
-    os.replace(part, dest)
-    for i, p in enumerate(parts):
-        if i != w:
-            try:
-                p.unlink()
-            except OSError:
-                pass
-    return dest
+            result = _stream_to_raw(url, dest, on_progress, verify=verify)
+            _mark_host(url, True)
+            return result
+        except Exception as exc:
+            _mark_host(url, False)
+            last = exc
+    raise last or RuntimeError("下载失败")
 
 
 def _stream_to(url: str, dest: Path, on_progress: Callable[[int, int], None] | None = None,
@@ -997,7 +952,7 @@ def _stream_to_raw(url: str, dest: Path, on_progress: Callable[[int, int], None]
     if proxy:
         return _stream_to_proxy(url, dest, on_progress, proxy, verify=verify)
     # 先写 .part，下完再改名：失败 / 中断不会留下半截文件被当成「已下载」
-    tmp = dest.with_name(dest.name + ".part")
+    tmp = _download_temp_path(dest)
     try:
         _fetch_to(url, tmp, on_progress)
         if verify is not None:
@@ -1016,8 +971,10 @@ def _stream_to_proxy(url: str, dest: Path, on_progress: Callable[[int, int], Non
                      verify: Callable[[Path], None] | None = None) -> Path:
     """走代理的老路径（urllib）：代理场景保持原来的行为。"""
     r = _open_url(url, timeout=60, proxy=proxy)
-    tmp = dest.with_name(dest.name + ".part")
+    tmp = _download_temp_path(dest)
     try:
+        if r.status != 200:
+            raise RuntimeError(f"HTTP {r.status}：{url}")
         total = int(r.getheader("Content-Length") or 0)
         done = 0
         with open(tmp, "wb") as fh:
@@ -1082,7 +1039,7 @@ def _race_source(urls: list[str], timeout: float = 3.0) -> str:
         try:
             r = _open_url(u, timeout=timeout)
             try:
-                chunk = r.read(1024)
+                chunk = r.read(1024) if r.status == 200 else b""
             finally:
                 try:
                     r.close()
@@ -1209,7 +1166,7 @@ def _download_big(urls: list[str], dest: Path, size: int,
     last: Exception | None = None
     for u in urls:
         dest.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dest.with_name(dest.name + ".part")
+        tmp = _download_temp_path(dest)
         try:
             try:
                 _download_segments(u, tmp, int(size), on_progress)
@@ -1223,8 +1180,9 @@ def _download_big(urls: list[str], dest: Path, size: int,
         except Exception as exc:  # noqa: BLE001
             last = exc
             _mark_host(u, False)
+        finally:
             try:
-                tmp.unlink()
+                tmp.unlink(missing_ok=True)
             except OSError:
                 pass
     raise last or RuntimeError("下载失败")
@@ -1269,21 +1227,26 @@ def github_candidates(url: str) -> tuple[str, ...]:
     return (url,)
 
 
+def verify_download(path: Path, label: str, *, sha1: str = "", sha256: str = "", sha512: str = "",
+                    size: int = 0) -> None:
+    if size > 0 and path.stat().st_size != size:
+        raise RuntimeError(f"文件大小校验失败：{label}")
+    for algorithm, expected in (("sha1", sha1), ("sha256", sha256), ("sha512", sha512)):
+        if expected:
+            with path.open("rb") as fh:
+                if hashlib.file_digest(fh, algorithm).hexdigest() != expected.lower():
+                    raise RuntimeError(f"文件哈希校验失败：{label}")
+
+
 def _download(url: str, dest: Path, on_progress: Callable[[int, int], None] | None = None, *,
-              sha1: str = "", sha256: str = "", size: int = 0, force_segments: bool = False,
+              sha1: str = "", sha256: str = "", sha512: str = "", size: int = 0, force_segments: bool = False,
               official_only: bool = False):
     # 校验放在落盘前，镜像文件损坏时可直接回退，不会先覆盖原文件。
     def verify(path: Path) -> None:
-        if size > 0 and path.stat().st_size != size:
-            raise RuntimeError(f"文件大小校验失败：{dest.name}")
-        for algorithm, expected in (("sha1", sha1), ("sha256", sha256)):
-            if expected:
-                with path.open("rb") as fh:
-                    if hashlib.file_digest(fh, algorithm).hexdigest() != expected.lower():
-                        raise RuntimeError(f"文件哈希校验失败：{dest.name}")
+        verify_download(path, dest.name, sha1=sha1, sha256=sha256, sha512=sha512, size=size)
 
     proxy = _proxy_for_url(url)
-    ver = verify if sha1 or sha256 or size > 0 else None
+    ver = verify if sha1 or sha256 or sha512 or size > 0 else None
     if official_only:
         # 资源索引这类「必须和官方一致」的清单：BMCLAPI 的索引内容可能落后（实测 26.3 的
         # 34.json 有 86 个语言文件 hash 与官方不同），而且它压根没有 /assets/<id>.json 路径。
@@ -1668,19 +1631,43 @@ def cf_file_urls(f: dict) -> list[str]:
     return urls
 
 
+def resource_filename(name: str) -> str:
+    """Reject filenames that can escape or alias another entry on Windows."""
+    if (not name or name in (".", "..") or name.endswith((" ", "."))
+            or any(ord(ch) < 32 or ch in '/\\:*?"<>|' for ch in name)):
+        raise ValueError("资源文件名无效")
+    stem = name.split(".", 1)[0].rstrip(" ").upper()
+    reserved = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
+    reserved.update(prefix + digit for prefix in ("COM", "LPT") for digit in "123456789¹²³")
+    if stem in reserved:
+        raise ValueError("资源文件名无效")
+    return name
+
+
+def _resource_dest(root: Path, name: str) -> Path:
+    return safe_child(root, resource_filename(name))
+
+
+def curseforge_file_checks(f: dict) -> dict:
+    sha1 = next((str(h.get("value") or "") for h in (f.get("hashes") or [])
+                 if str(h.get("algo")) == "1"), "")
+    return {"sha1": sha1, "size": int(f.get("fileLength") or 0)}
+
+
 def install_curseforge_file(f: dict, dest_dir: Path,
                             on_progress: Callable[[int, int], None] | None = None,
                             on_log: Callable[[str], None] | None = None) -> Path:
-    name = f.get("fileName") or f"curseforge-{f.get('id')}.jar"
-    dest = dest_dir / name
+    name = str(f.get("fileName") or f"curseforge-{f.get('id')}.jar")
+    dest = _resource_dest(dest_dir, name)
+    checks = curseforge_file_checks(f)
     urls = cf_file_urls(f)
     errors: list[str] = []
     # 与其它下载完全一致：先按启动器下发的统一代理策略走，不在这里裸直连，也不再猜本机端口。
     for url in urls:
         try:
-            return _download(url, dest, on_progress)
+            return _download(url, dest, on_progress, **checks)
         except Exception as e:
-            errors.append(f"{url.split('/')[2]}: {e}")
+            errors.append(f"{urllib.parse.urlsplit(url).hostname or '未知来源'}: {e}")
     raise RuntimeError("CurseForge 下载失败（" + "; ".join(errors[:3]) + "）")
 
 
@@ -1755,19 +1742,25 @@ def modrinth_version(version_id: str) -> dict:
     return _get(f"{MODRINTH}/version/{urllib.parse.quote(version_id, safe='')}") or {}
 
 
+def modrinth_primary_file(version: dict) -> dict:
+    files = version.get("files") or []
+    return next((item for item in files if item.get("primary")), files[0] if files else {})
+
+
+def modrinth_file_checks(file: dict) -> dict:
+    hashes = file.get("hashes") or {}
+    return {"sha1": str(hashes.get("sha1") or ""), "sha512": str(hashes.get("sha512") or ""),
+            "size": int(file.get("size") or 0)}
+
+
 def install_modrinth_version(version: dict, dest_dir: Path,
                              on_progress: Callable[[int, int], None] | None = None) -> list[Path]:
-    files = version.get("files") or []
-    file = next((item for item in files if item.get("primary")), files[0] if files else {})
+    file = modrinth_primary_file(version)
     url = file.get("url")
     if not url:
         return []
     name = str(file.get("filename") or "mod.jar")
-    if name in (".", "..") or any(ch in name for ch in "/\\:"):
-        raise ValueError("Modrinth 文件名无效")
-    return [_download(url, dest_dir / name, on_progress,
-                      sha1=str((file.get("hashes") or {}).get("sha1") or ""),
-                      size=int(file.get("size") or 0))]
+    return [_download(url, _resource_dest(dest_dir, name), on_progress, **modrinth_file_checks(file))]
 
 
 def resolve_dependencies(version: dict, history: set[str] | None = None,
@@ -1915,6 +1908,13 @@ def _proc_count() -> int:
 MANY_FILES = 100
 
 
+def job_urls(job: dict) -> list[str]:
+    candidates = job.get("urls") or []
+    if isinstance(candidates, str):
+        candidates = [candidates]
+    return list(dict.fromkeys(url for url in [job.get("url"), *candidates] if isinstance(url, str) and url))
+
+
 def download_jobs_auto(jobs: list, on_bytes=None, on_file=None, on_fail=None,
                        many: int = MANY_FILES) -> int:
     """按数量选策略：少量文件（普通 mod）只开线程池，成百上千个（整合包）才拆多进程。
@@ -1922,26 +1922,50 @@ def download_jobs_auto(jobs: list, on_bytes=None, on_file=None, on_fail=None,
     用户口径：「下载 mod 时只需要多线程，如果一次性下载很多 mod（成百上千个）再走 8 任务同时」。
     这里统一成 jobs 的 dict 形式：{"url","dest","sha1","size"}。
     """
-    items = [j for j in jobs if (j.get("url") if isinstance(j, dict) else j)]
+    items = [j if isinstance(j, dict) else {"url": j[0], "dest": j[1]} for j in jobs]
     if not items:
         return 0
     if len(items) >= many:
         return download_jobs_multi(items, on_bytes, on_file, procs=_proc_count(),
                                    threads_per=4, on_fail=on_fail)
 
-    from concurrent.futures import ThreadPoolExecutor
     failed = [0]
+    lock = threading.Lock()
 
     def _one(job: dict) -> None:
         dest = Path(str(job["dest"]))
+        # on_bytes is a delta protocol, not a per-file cumulative counter.
+        last = 0
+
+        def progress(done: int, total: int) -> None:
+            nonlocal last
+            if job.get("size"):
+                done = min(done, int(job["size"]))
+            if on_bytes and done > last:
+                on_bytes(done - last)
+                last = done
+
         try:
-            _download(str(job["url"]), dest,
-                      (lambda d, t: on_bytes(d)) if on_bytes else None,
-                      sha1=str(job.get("sha1") or ""), size=int(job.get("size") or 0))
+            urls = job_urls(job)
+            if not urls:
+                raise ValueError("没有下载地址")
+            error = None
+            for url in urls:
+                try:
+                    _download(url, dest, progress if on_bytes else None,
+                              sha1=str(job.get("sha1") or ""), sha512=str(job.get("sha512") or ""),
+                              size=int(job.get("size") or 0))
+                    error = None
+                    break
+                except Exception as exc:
+                    error = exc
+            if error is not None:
+                raise error
             if on_file:
                 on_file(str(dest))
         except Exception as exc:  # noqa: BLE001
-            failed[0] += 1
+            with lock:
+                failed[0] += 1
             if on_fail:
                 on_fail(str(dest), str(exc))
 
@@ -1978,8 +2002,10 @@ def download_jobs_multi(jobs: list, on_bytes, on_file, procs: int | None = None,
                 if isinstance(it, dict):
                     norm.append({
                         "url": str(it.get("url") or ""),
+                        "urls": job_urls(it),
                         "dest": str(it.get("dest") or ""),
                         "sha1": str(it.get("sha1") or ""),
+                        "sha512": str(it.get("sha512") or ""),
                         "size": int(it.get("size") or 0),
                     })
                 else:

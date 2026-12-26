@@ -120,6 +120,7 @@ tools/build_debug_preview.ps1
 tools/dev_verdict_selftest.py
 # 一次性验证脚本与验证工程
 tools/test_*.py
+!tools/test_account_sessions.py
 tools/task-cancellation-test/
 # 联机组件的打包残留；组件本体在 _export/meow-room-module 子模块里
 tools/online-component/

@@ -1,20 +1,12 @@
-"""Java 运行时自动下载（Zulu / Temurin / Microsoft JDK）。
-
-- 现有 Java 由 ml2.core.java_candidates() / find_java() 提供
-- 缺失时调用 ensure_java(major)：下载官方 zip，装到系统默认位置 C:\\Program Files\\Zulu\\zulu-<major>
-  （需要提权时弹一次 UAC；装不进去才退回启动器自己的目录）
-"""
+"""Java 运行时发现及按用户选择的位置安装。"""
 from __future__ import annotations
 
 import json
 import os
-import shutil
 import subprocess
-import sys
-import time
-import zipfile
 from pathlib import Path
 
+from ml2 import java_install
 import ml2.core as core
 
 import ml2.version as _ver
@@ -41,48 +33,6 @@ def java_root() -> Path:
     root = core.user_dir() / "java"
     root.mkdir(parents=True, exist_ok=True)
     return root
-
-
-def system_java_root(major: int, vendor: str = "zulu") -> Path:
-    """系统默认安装位置，和官方安装包一致：C:\\Program Files\\Zulu\\zulu-<major>。"""
-    base = os.environ.get("ProgramFiles") or "C:/Program Files"
-    v = str(vendor or "zulu").strip().lower()
-    label = "Zulu" if v == "zulu" else VENDORS.get(v, "Java").replace(" ", "")
-    return Path(base) / label / f"zulu-{int(major)}"
-
-
-def _extract_elevated(zip_path: Path, target: Path) -> bool:
-    """提权（弹一次 UAC）把 zip 解到 Program Files，成功返回 True。"""
-    if os.name != "nt":
-        return False
-    import ctypes
-    from ctypes import wintypes
-
-    target.mkdir(parents=True, exist_ok=True)
-    inner = f"Expand-Archive -LiteralPath '{zip_path}' -DestinationPath '{target}' -Force"
-    params = f'-NoProfile -ExecutionPolicy Bypass -Command "{inner}"'
-    shell32 = ctypes.windll.shell32
-    kernel32 = ctypes.windll.kernel32
-    shell32.ShellExecuteW.restype = ctypes.c_void_p
-    rc = shell32.ShellExecuteW(None, "runas", "powershell.exe", params, None, 1)
-    if int(rc or 0) <= 32:
-        return False
-    # 等待解压进程结束：最多 300 秒
-    for _ in range(600):
-        if _java_exe(target):
-            return True
-        time.sleep(0.5)
-    return _java_exe(target) is not None
-
-
-def _extract_direct(zip_path: Path, target: Path) -> bool:
-    try:
-        target.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(zip_path) as zf:
-            zf.extractall(target)
-        return True
-    except Exception:
-        return False
 
 
 def _java_exe(dirpath: Path) -> Path | None:
@@ -194,55 +144,17 @@ def _vendor_url(major: int, vendor: str) -> str:
     return str(rows[0].get("download_url") or "")
 
 
-def ensure_java(major: int, vendor: str = "zulu", on_log=None, on_progress=None) -> str:
-    """确保有指定大版本的 Java，返回 java.exe 路径（必要时下载）。
-
-    vendor: zulu（默认）/ temurin / microsoft。已有同大版本 Java 时直接复用，不重复下载。
-    """
-    major = int(major)
-    existing = find_java_any(major)
-    if existing:
-        if on_log:
-            on_log(f"[提示] 使用已有 Java {major}：{existing[0]}")
-        return str(existing[0])
-
+def ensure_java(major: int, vendor: str = "zulu", *, scope: str, directory: str = "", on_log=None, on_progress=None) -> str:
     v = str(vendor or "zulu").strip().lower()
     if v not in VENDORS:
         v = "zulu"
-    label = vendor_label(v)
-    if on_log:
-        on_log(f"[下载] 本机缺少 Java {major}，开始从 {label} 下载…")
-    url = _vendor_url(major, v)
-    target_dir = system_java_root(major, v)
-    zip_path = java_root() / f"jre-{v}-{major}.zip"
-    _download(url, zip_path, on_progress=on_progress)
 
-    if on_log:
-        on_log(f"[安装] 安装 Java {major}（{label}）到 {target_dir} …")
-    if target_dir.exists():
-        shutil.rmtree(target_dir, ignore_errors=True)
-    ok = _extract_direct(zip_path, target_dir)
-    exe = _java_exe(target_dir) if ok else None
-    if not exe:
+    def fetch(path):
         if on_log:
-            on_log(f"[安装] 需要管理员权限写入 {target_dir}，请在弹窗里点「是」…")
-        if _extract_elevated(zip_path, target_dir):
-            exe = _java_exe(target_dir)
-    if not exe:
-        # 装不进系统目录时退回启动器自己的目录，至少能启动
-        target_dir = java_root() / f"jre-{v}-{major}"
-        if on_log:
-            on_log(f"[安装] 系统目录不可写，改为装到 {target_dir} …")
-        if target_dir.exists():
-            shutil.rmtree(target_dir, ignore_errors=True)
-        _extract_direct(zip_path, target_dir)
-        exe = _java_exe(target_dir)
-    zip_path.unlink(missing_ok=True)
-    if not exe:
-        raise RuntimeError(f"Java {major} 解压后找不到 java.exe：{target_dir}")
-    if on_log:
-        on_log(f"[完成] Java {major} 就绪：{exe}")
-    return str(exe)
+            on_log(f"正在从 {vendor_label(v)} 获取 Java {major}…")
+        _download(_vendor_url(major, v), path, on_progress=on_progress)
+
+    return java_install.install(int(major), v, scope, directory, fetch, on_log)
 
 
 def version_of(java_exe: str | Path) -> str:
@@ -251,7 +163,8 @@ def version_of(java_exe: str | Path) -> str:
         flags = 0
         if os.name == "nt":
             flags = 0x08000000  # CREATE_NO_WINDOW
-        p = subprocess.run([str(java_exe), "-version"], capture_output=True, text=True, timeout=20,
+        from .java_path import executable_argument
+        p = subprocess.run([executable_argument(java_exe), "-version"], capture_output=True, text=True, timeout=20,
                            creationflags=flags)
         return (p.stderr or p.stdout or "").strip().splitlines()[0]
     except Exception:

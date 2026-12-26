@@ -248,7 +248,9 @@
                                                                         <ColumnDefinition Width="14" />
                                                                     </Grid.ColumnDefinitions>
 
-                                                                    <Border Width="28" Height="28" CornerRadius="6" VerticalAlignment="Center">
+                                                                    <FontIcon Glyph="&#xE7BA;" FontSize="20" VerticalAlignment="Center"
+                                                                              Visibility="{x:Bind NestedVisibility}" Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
+                                                                    <Border Visibility="{x:Bind UsableVisibility}" Width="28" Height="28" CornerRadius="6" VerticalAlignment="Center">
                                                                         <Border.Background>
                                                                             <ImageBrush ImageSource="{x:Bind IconSource}" Stretch="UniformToFill" />
                                                                         </Border.Background>
@@ -267,13 +269,13 @@
                                                                                    TextTrimming="CharacterEllipsis" />
                                                                     </StackPanel>
 
-                                                                    <TextBlock Grid.Column="2" Text="" VerticalAlignment="Center"
-                                                                               Visibility="{x:Bind CurrentVisibility}"
+                                                                    <TextBlock Grid.Column="2" Text="嵌套目录" VerticalAlignment="Center"
+                                                                               Visibility="{x:Bind NestedVisibility}" FontWeight="SemiBold"
                                                                                FontSize="{StaticResource FontSizeCaption}"
-                                                                               Foreground="{ThemeResource AppAccentTextBrush}" />
+                                                                               Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
 
                                                                     <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="2"
-                                                                                Tag="move" Opacity="0" IsHitTestVisible="False"
+                                                                                Tag="move" Opacity="0" IsHitTestVisible="False" Visibility="{x:Bind UsableVisibility}"
                                                                                 VerticalAlignment="Center"
                                                                                 GotFocus="MovePanel_FocusChanged"
                                                                                 LostFocus="MovePanel_FocusChanged">
@@ -519,6 +521,27 @@
                                                   Foreground="{ThemeResource TintRecentBrush}"
                                                   VerticalAlignment="Center" />
                                         <TextBlock Grid.Column="1" Text="查看日志"
+                                                   FontSize="{StaticResource FontSizeBody}"
+                                                   Foreground="{ThemeResource AppTextBrush}"
+                                                   VerticalAlignment="Center" />
+                                        <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="12"
+                                                  Foreground="{ThemeResource AppText3Brush}"
+                                                  VerticalAlignment="Center" />
+                                    </Grid>
+                                </Button>
+                                <Button Style="{StaticResource QuickRowButtonStyle}"
+                                        AutomationProperties.Name="校验实例文件"
+                                        Click="VerifyFiles_Click">
+                                    <Grid ColumnSpacing="10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <FontIcon Glyph="&#xE9D9;" FontSize="14"
+                                                  Foreground="{ThemeResource TintRecentBrush}"
+                                                  VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="1" Text="校验游戏文件"
                                                    FontSize="{StaticResource FontSizeBody}"
                                                    Foreground="{ThemeResource AppTextBrush}"
                                                    VerticalAlignment="Center" />

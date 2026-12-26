@@ -106,7 +106,17 @@
                     <Grid ColumnSpacing="8" Visibility="{x:Bind views:TaskVisuals.FailedVisibility(Status), Mode=OneWay}">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                         <TextBlock Text="{x:Bind ErrorCodeText, Mode=OneWay}" FontSize="11.5" Foreground="{ThemeResource AppBadBrush}" TextWrapping="Wrap" VerticalAlignment="Center"/>
-                        <Button Grid.Column="1" Content="复制诊断" FontSize="12" Padding="6,3" Background="Transparent" BorderThickness="0" AutomationProperties.Name="复制诊断信息" Tag="{x:Bind Id}" Click="CopyDiagnostics_Click"/>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                            <Button Content="重试安装" FontSize="12" Padding="6,3"
+                                    Visibility="{x:Bind InstallRetryVisibility, Mode=OneWay}"
+                                    AutomationProperties.AutomationId="RetryVersionInstall"
+                                    AutomationProperties.Name="重新安装这个版本" Tag="{x:Bind Id}" Click="RetryInstall_Click"/>
+                            <Button Content="Meow Doctor" FontSize="12" Padding="6,3"
+                                    Visibility="{x:Bind DoctorVisibility, Mode=OneWay}"
+                                    AutomationProperties.Name="诊断这次游戏启动" Tag="{x:Bind Id}" Click="Doctor_Click"/>
+                            <Button Content="复制诊断" FontSize="12" Padding="6,3" Background="Transparent" BorderThickness="0"
+                                    AutomationProperties.Name="复制诊断信息" Tag="{x:Bind Id}" Click="CopyDiagnostics_Click"/>
+                        </StackPanel>
                     </Grid>
                 </StackPanel>
             </Border>

@@ -42,6 +42,7 @@ public sealed partial class VersionsPage : Page, IPageSearchFilter
     private bool _changingDefaultDir;
 
     private VersionInfo? _selected;
+    private bool _showingNestedHint;
     // 实例「路径」显示实际生效的游戏目录：隔离开是 versions/<id>，关就是 .minecraft 根。
     // 之前固定显示版本目录，和下面的「未隔离」互相打架。
     private bool _detailIsolated;
@@ -176,7 +177,7 @@ public sealed partial class VersionsPage : Page, IPageSearchFilter
                 var currentId = !string.IsNullOrWhiteSpace(snapshot.Current?.Id) ? snapshot.Current!.Id : snapshot.Selected;
                 foreach (var item in _all)
                 {
-                    item.IsCurrent = !string.IsNullOrWhiteSpace(currentId)
+                    item.IsCurrent = item.Valid && !string.IsNullOrWhiteSpace(currentId)
                                      && string.Equals(item.Id, currentId, StringComparison.OrdinalIgnoreCase)
                                      && IsSameDir(item.Root, snapshot.Current?.Root is { Length: > 0 } currentRoot
                                          ? currentRoot : snapshot.GameDir);
@@ -211,7 +212,7 @@ public sealed partial class VersionsPage : Page, IPageSearchFilter
         try
         {
             var result = await App.Backend.ScanDirAsync(dir);
-            var list = result?.Versions ?? [];
+            var list = result is null ? new List<VersionInfo>() : result.Versions.Concat(result.InvalidVersions).ToList();
             foreach (var version in list) version.Root = dir;
             return (dir, list);
         }
@@ -233,7 +234,7 @@ public sealed partial class VersionsPage : Page, IPageSearchFilter
                 merged.Add(version);
             }
         }
-        _all = merged.Where(v => v.Valid && !v.Hidden).ToList();
+        _all = merged.Where(ShowInManagement).ToList();
     }
 
     private static async Task<T?> WithTimeout<T>(Task<T?> task, int milliseconds) where T : class
@@ -253,7 +254,10 @@ public sealed partial class VersionsPage : Page, IPageSearchFilter
     public async Task OpenVersionAsync(string id, string focus = "", string root = "")
     {
         if (_all.Count == 0) await RefreshAsync();
-        var version = _all.FirstOrDefault(v => v.Id == id && (root.Length == 0 || string.Equals(v.Root, root, StringComparison.OrdinalIgnoreCase)));
+        var matches = _all.Where(v => v.Id.Equals(id, StringComparison.OrdinalIgnoreCase)
+            && (root.Length == 0 || IsSameDir(v.Root, root))).ToList();
+        var version = matches.FirstOrDefault(v => InstanceSelection.Same(v, _snapshot?.Current))
+            ?? matches.FirstOrDefault(v => v.IsNested) ?? matches.FirstOrDefault();
 #if DEBUG
         try
         {
@@ -268,7 +272,7 @@ public sealed partial class VersionsPage : Page, IPageSearchFilter
             return;
         }
 
-        ShowDetails(version);
+        if (!ShowDetails(version)) return;
         if (focus is not ("java" or "memory" or "launch")) return;
 
         await Task.Delay(80);
@@ -372,6 +376,8 @@ public sealed partial class VersionsPage : Page, IPageSearchFilter
         ApplyFilter(true);
     }
 
+    private static bool ShowInManagement(VersionInfo v) => v.IsNested || (v.Valid && !v.Hidden);
+
     private void ApplyFilter(bool keepSelection)
     {
         // 页内搜索框（QueryBox）按实例名等过滤，再叠加目录与隐藏状态筛选。
@@ -381,19 +387,20 @@ public sealed partial class VersionsPage : Page, IPageSearchFilter
         foreach (var dir in _dirs)
         {
             if (!_versionsByDir.TryGetValue(dir, out var source)) continue;
-            var visible = source.Where(v => v.Valid && !v.Hidden);
+            var visible = source.Where(ShowInManagement);
             if (_onlyRunning)
-                visible = visible.Where(v => GameSessions.IsRunning(v.Id, v.Root));
+                visible = visible.Where(v => v.IsNested || GameSessions.IsRunning(v.Id, v.Root));
             if (_onlyModded)
-                visible = visible.Where(v => v.HasMods);
+                visible = visible.Where(v => v.IsNested || v.HasMods);
             if (_onlyLoader)
             {
-                visible = visible.Where(v => !string.IsNullOrWhiteSpace(v.Loader)
+                visible = visible.Where(v => v.IsNested || !string.IsNullOrWhiteSpace(v.Loader)
                     && !v.Loader.Equals("vanilla", StringComparison.OrdinalIgnoreCase));
             }
             if (_query.Length > 0)
             {
                 visible = visible.Where(v =>
+                    (v.IsNested && "嵌套目录".Contains(_query, StringComparison.OrdinalIgnoreCase)) ||
                     v.Id.Contains(_query, StringComparison.OrdinalIgnoreCase) ||
                     (v.Loader?.Contains(_query, StringComparison.OrdinalIgnoreCase) ?? false));
             }
@@ -839,12 +846,38 @@ public sealed partial class VersionsPage : Page, IPageSearchFilter
         if (revealing) Motion.Enter(ListPanel, fromY: 6, durationMs: 175);
     }
 
-    private void ShowDetails(VersionInfo? version)
+    private async Task ShowNestedHintAsync()
+    {
+        if (_showingNestedHint) return;
+        _showingNestedHint = true;
+        try
+        {
+            await new ContentDialog { XamlRoot = XamlRoot, Title = "嵌套目录",
+                Content = VersionInfo.NestedHint, CloseButtonText = "知道了" }.ShowAsync();
+        }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            ShowToast(InfoBarSeverity.Error, "嵌套目录", VersionInfo.NestedHint);
+        }
+        finally { _showingNestedHint = false; }
+    }
+
+    private bool ShowDetails(VersionInfo? version)
     {
         if (version is null)
         {
             ShowList();
-            return;
+            return false;
+        }
+        if (version.HasNestedDirectory())
+        {
+            bool changed = !version.IsNested;
+            version.Valid = version.IsCurrent = false;
+            version.InvalidReason = VersionInfo.NestedReason;
+            ShowList();
+            if (changed) ApplyFilter(keepSelection: false); // refresh stale row badge immediately
+            _ = ShowNestedHintAsync();
+            return false;
         }
 
         var revealing = DetailView.Visibility != Visibility.Visible || !InstanceSelection.Same(_selected, version);
@@ -886,6 +919,7 @@ public sealed partial class VersionsPage : Page, IPageSearchFilter
         DetailSwitch.Visibility = version.IsCurrent ? Visibility.Collapsed : Visibility.Visible;
         DetailSwitch.IsEnabled = true;
         _ = LoadInstanceSettingsAsync(version);
+        return true;
     }
 
     private void InstanceConsole_Toggled(object sender, RoutedEventArgs e)
@@ -942,6 +976,14 @@ public sealed partial class VersionsPage : Page, IPageSearchFilter
             : _detailIsolated
                 ? System.IO.Path.Combine(root, "versions", _selected.Id)
                 : root;
+    }
+
+    private void ApplyIsolationStatus(InstanceLaunchSettings settings)
+    {
+        InstanceIsolationHint.Text = settings.IsolationFixed ? "Horizon 固定使用实例目录"
+            : settings.Isolated ? "当前：已隔离" : "当前：未隔离";
+        _detailIsolated = settings.Isolated;
+        UpdateDetailPath();
     }
 
     private void SelectIsolation(string? tag)
@@ -1032,11 +1074,7 @@ public sealed partial class VersionsPage : Page, IPageSearchFilter
             InstanceGlobalJvm.Text = string.IsNullOrWhiteSpace(settings.GlobalJvm) ? "默认参数" : settings.GlobalJvm;
             SelectIsolation(settings.Isolation);
             _lastIsolationTag = SelectedIsolation();
-            InstanceIsolationHint.Text = settings.Isolated
-                ? "当前：已隔离"
-                : "当前：未隔离";
-            _detailIsolated = settings.Isolated;
-            UpdateDetailPath();
+            ApplyIsolationStatus(settings);
             InstanceSettingsStatus.Text = settings.Ok
                 ? (settings.UseGlobal ? "当前使用全局设置" : "当前使用独立设置")
                 : settings.Message;
@@ -1065,7 +1103,8 @@ public sealed partial class VersionsPage : Page, IPageSearchFilter
                 _suppressInstanceSettings = false;
                 _settingsDirty = false;
                 _instanceSettingsReady = settings.Ok;
-                InstanceUseGlobalSwitch.IsEnabled = InstanceIsolationBox.IsEnabled = settings.Ok;
+                InstanceUseGlobalSwitch.IsEnabled = settings.Ok;
+                InstanceIsolationBox.IsEnabled = settings.Ok && !settings.IsolationFixed;
                 SetInstanceSettingsEnabled();
                 if (settings.Ok && !settings.UseGlobal) _ = RefreshInstanceJavaChoicesAsync();
             }
@@ -1652,9 +1691,7 @@ public sealed partial class VersionsPage : Page, IPageSearchFilter
                         _globalMemoryMb = fresh.GlobalMem;
                         _globalMemAuto = fresh.GlobalMemAuto;
                         UpdateMemoryBar();
-                        InstanceIsolationHint.Text = fresh.Isolated
-                            ? "当前：已隔离"
-                            : "当前：未隔离";
+                        ApplyIsolationStatus(fresh);
                     }
                 }
                 catch { }
@@ -1982,6 +2019,29 @@ public sealed partial class VersionsPage : Page, IPageSearchFilter
         return null;
     }
 
+    private async void VerifyFiles_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selected is not { } target || _launching) return;
+        if (string.IsNullOrWhiteSpace(target.Root))
+        {
+            ShowToast(InfoBarSeverity.Warning, "校验未开始", "找不到游戏目录，请刷新实例列表。");
+            return;
+        }
+        if (GameSessions.IsRunning(target.Id, target.Root))
+        {
+            ShowToast(InfoBarSeverity.Warning, "实例正在运行", "请结束游戏后再校验。");
+            return;
+        }
+        try
+        {
+            await VersionHealth.InspectAsync(target.Id, XamlRoot, target.Root);
+        }
+        catch (Exception ex)
+        {
+            ShowToast(InfoBarSeverity.Error, "操作未完成", Diagnostics.FriendlyMessage(ex));
+        }
+    }
+
     private void OpenLogs_Click(object sender, RoutedEventArgs e)
     {
         if (_selected is null)
@@ -1989,7 +2049,7 @@ public sealed partial class VersionsPage : Page, IPageSearchFilter
             ShowToast(InfoBarSeverity.Warning, "还没有选择实例", "先在列表里点一个版本。");
             return;
         }
-        App.MainWindow.NavigateLogs(_selected.Id);
+        App.MainWindow.NavigateLogs(_selected);
     }
 
     private void CopyPath_Click(object sender, RoutedEventArgs e)
@@ -2052,9 +2112,11 @@ public sealed class VersionRow(VersionInfo source, string root)
     public string Id => Source.Id;
 
     /// <summary>ListViewItem 的 UIA 名称取对象 ToString。</summary>
-    public override string ToString() => Id;
-    public string Subtitle => VersionRowText.Subtitle(Source);
-    public Microsoft.UI.Xaml.Media.ImageSource IconSource => MeowLauncher.WinUI.Services.InstanceIcon.For(Source);
+    public override string ToString() => Source.IsNested ? $"{Id}，嵌套目录" : Id;
+    public Visibility NestedVisibility => Source.IsNested ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility UsableVisibility => Source.IsNested ? Visibility.Collapsed : Visibility.Visible;
+    public string Subtitle => Source.IsNested ? "无法启动 · 点击查看移动方法" : VersionRowText.Subtitle(Source);
+    public Microsoft.UI.Xaml.Media.ImageSource? IconSource => Source.IsNested ? null : InstanceIcon.For(Source);
     public Visibility DotVisibility => Source.IsCurrent ? Visibility.Visible : Visibility.Collapsed;
     public Visibility CurrentVisibility => DotVisibility;
 

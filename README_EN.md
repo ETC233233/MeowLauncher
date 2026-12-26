@@ -34,9 +34,9 @@ MeowLauncher is an open-source Minecraft: Java Edition launcher built for Window
 - **Multiplayer without an additional third-party account** (developer testing) — Minecraft identity verification, rooms and invitations, backed by Cloudflare Workers, our relay infrastructure and EasyTier.
 - **Updates and task management** — update checking, announcements, task progress and portable update rollback mechanisms.
 
-![MeowLauncher resource browser](assets/readme/get.png)
+![MeowLauncher Get page, version catalogue](assets/readme/get.png)
 
-*The images above are existing screenshots from the project repository. The current build may look different.*
+*The images above are actual Windows screenshots of the 1.0.0-01226-23 Beta candidate, which has not been publicly released.*
 
 ## Download and installation
 
@@ -46,6 +46,8 @@ Get a preview build from [GitHub Releases](https://github.com/ETC233233/MeowLaun
 | --- | --- |
 | `MeowLauncher-Setup-…-Beta.exe` | Run the installer and follow its instructions. |
 | `MeowLauncher-…-win-x64-portable.zip` | Extract the entire archive to a writable folder, then run `MeowLauncher.WinUI.exe`. |
+
+> **First upgrade from an older portable Beta:** Older update helpers do not recognize the new compiled WinUI resources (XBF) and stop before replacing files. Download the complete new portable package from Releases and extract it into a separate folder; do not overwrite or delete the old installation. First back up your existing game directories (including any `.minecraft` folder inside the old launcher, worlds and instance data) and the settings in `%APPDATA%\MeowLauncher`. In the new launcher, confirm or add the original game directories in game-directory management. Check that your instances and worlds appear correctly before retiring the old launcher files.
 
 ### System requirements
 
@@ -71,7 +73,7 @@ Back up important worlds and instance data before testing a new preview version.
 | Horizon 26.3 integration | Integrated in development builds; full installation and launch validation pending |
 | Minecraft player integration | In development and testing |
 | Multiplayer rooms, invitations and relay connectivity | Developer testing; not publicly available |
-| Meow Doctor: game diagnostics and mod dependency checks | Planned |
+| Meow Doctor: game diagnostics and mod dependency checks | Local checks retained in Review development builds only; excluded from the public 1.0 Beta and Release, deferred to a later version |
 
 This is a direction of development, not a release schedule.
 
@@ -111,6 +113,7 @@ Debug builds use the Review development channel. Version and channel settings ar
 ```powershell
 python tools/selfcheck_backend.py 26.3
 python tools/dl_selftest.py
+python tools/doctor_selftest.py
 ```
 
 See [tools/README.md](tools/README.md) for details. Internal packaging, screenshot and release automation scripts are not included in the public repository.

@@ -55,6 +55,7 @@ public sealed partial class SettingsPage : Page
             _alive = false;
             if (_section == "dev") App.MainWindow?.ClearNotificationPreview();
             CancelSectionEntrance();
+            foreach (var panel in SectionMotionPanels(_section)) Motion.AttachVisibility(panel, false);
             UpdateService.Changed -= OnUpdateChanged;
             LauncherUpdater.Changed -= OnUpdateChanged;
             OnlineComponent.UpdateAvailable -= OnUpdateChanged;
@@ -1205,16 +1206,23 @@ public sealed partial class SettingsPage : Page
         if (_suppress || !_ready) return;
         var prefs = App.MainWindow?.Preferences;
         if (prefs is null) return;
-        prefs.ProxyMode = string.IsNullOrWhiteSpace(SelectedTag(ProxyModeBox)) ? "direct" : SelectedTag(ProxyModeBox);
-        prefs.ProxyHost = ProxyHostBox.Text.Trim();
-        prefs.ProxyPort = double.IsNaN(ProxyPortBox.Value) ? 0 : (int)Math.Round(ProxyPortBox.Value);
+        var mode = string.IsNullOrWhiteSpace(SelectedTag(ProxyModeBox)) ? "direct" : SelectedTag(ProxyModeBox);
+        var host = ProxyHostBox.Text.Trim();
+        var port = double.IsNaN(ProxyPortBox.Value) ? 0 : (int)Math.Round(ProxyPortBox.Value);
+        ProxyCustomRow.Visibility = ProxyAuthRow.Visibility = mode == "custom" ? Visibility.Visible : Visibility.Collapsed;
+        if (mode == "custom" && !NetworkProxy.TryEndpoint(host, port, out _))
+        {
+            NetworkStatusText.Text = "请输入有效的代理主机和端口（1–65535），当前更改尚未生效。";
+            return;
+        }
+        prefs.ProxyMode = mode;
+        prefs.ProxyHost = host;
+        prefs.ProxyPort = port;
         prefs.ProxyUser = ProxyUserBox.Text.Trim();
         var plain = ProxyPassBox.Password ?? "";
         // 明文只活在内存里，落盘一律是 DPAPI 密文；密码没变（能解出同一份明文）就不重算密文。
         if (SecretStore.Unprotect(prefs.ProxySecret ?? "") != plain)
             prefs.ProxySecret = plain.Length == 0 ? "" : SecretStore.Protect(plain);
-        ProxyCustomRow.Visibility = prefs.ProxyMode == "custom" ? Visibility.Visible : Visibility.Collapsed;
-        ProxyAuthRow.Visibility = prefs.ProxyMode == "custom" ? Visibility.Visible : Visibility.Collapsed;
         NetworkProxy.Apply(prefs);
         AppPreferencesStore.Save(prefs);
         NetworkStatusText.Text = NetworkProxy.Describe();

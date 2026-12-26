@@ -19,6 +19,8 @@ public sealed partial class AssetsPage : Page, IPageSearchFilter
     private string _kind = "resourcepack";
     private string _query = "";
     private bool _loading;
+    private bool _ready;
+    private bool _importing;
     private bool _suppressKind;
     private int _packCount, _shaderCount, _worldCount, _shotCount;
 
@@ -58,43 +60,57 @@ public sealed partial class AssetsPage : Page, IPageSearchFilter
     {
         if (_loading) return;
         _loading = true;
+        _ready = false;
+        _all.Clear();
+        PackList.ItemsSource = null;
+        _dir = _gameDir = _savesDir = _shotsDir = _versionId = "";
+        UpdateControls();
+        SetCounts(0, 0, 0, 0);
         LoadingPanel.Visibility = Visibility.Visible;
         PackList.Visibility = Visibility.Collapsed;
         EmptyHost.Visibility = Visibility.Collapsed;
+        RetryButton.Visibility = SelectInstanceButton.Visibility = Visibility.Collapsed;
         RefreshButton.IsEnabled = false;
         try
         {
             var snapshot = await App.Backend.GetSnapshotAsync();
-            var vid = snapshot?.Current?.Id ?? snapshot?.Selected ?? "";
-            _versionId = vid;
-            _gameDir = snapshot?.Current?.Root ?? snapshot?.GameDir ?? "";
-            var result = await App.Backend.GetPacksAsync(vid);
-            if (result is null || !result.Ok)
+            if (snapshot is not { Ok: true })
             {
-                ShowError(result?.Dir ?? "后台无响应");
+                ShowError("后台无响应，请重新读取。");
                 return;
             }
-
-            _all.Clear();
-            _dir = result.Dir ?? "";
+            if (snapshot.Current is not { } current || string.IsNullOrWhiteSpace(current.Id))
+            {
+                ShowNoInstance();
+                return;
+            }
+            var root = string.IsNullOrWhiteSpace(current.Root) ? snapshot.GameDir : current.Root;
+            if (!Path.IsPathFullyQualified(root)) { ShowError("找不到实例的游戏目录。"); return; }
+            var result = await App.Backend.GetPacksAsync(current.Id, root);
+            if (result is not { Ok: true } || !Path.IsPathFullyQualified(result.Dir))
+            {
+                ShowError(result is { Ok: false } ? result.Dir : "无法读取实例的运行目录。");
+                return;
+            }
+            if (!string.Equals(result.Version, current.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                ShowError("实例已改变，请重新读取。");
+                return;
+            }
+            _versionId = current.Id;
+            _gameDir = root;
+            _dir = result.Dir;
             if (result.Packs is { Count: > 0 }) _all.AddRange(result.Packs);
 
-            // 存档 / 截图跟着实例走：开了版本隔离就在实例目录里；后端没给就退回全局目录。
-            _savesDir = string.IsNullOrWhiteSpace(result.SavesDir) ? Path.Combine(_gameDir, "saves") : result.SavesDir;
-            _shotsDir = string.IsNullOrWhiteSpace(result.ScreenshotsDir) ? Path.Combine(_gameDir, "screenshots") : result.ScreenshotsDir;
+            // 存档 / 截图跟着实例走：开了版本隔离就在实例目录里；旧后端未分项返回目录时也只在同一运行目录内查找。
+            _savesDir = string.IsNullOrWhiteSpace(result.SavesDir) ? Path.Combine(_dir, "saves") : result.SavesDir;
+            _shotsDir = string.IsNullOrWhiteSpace(result.ScreenshotsDir) ? Path.Combine(_dir, "screenshots") : result.ScreenshotsDir;
             var worlds = AddWorlds(_savesDir);
             var shots = AddShots(_shotsDir);
             var packs = _all.Count(x => x.Kind == "resourcepack");
             var shaders = _all.Count(x => x.Kind == "shaderpack");
-            _packCount = packs;
-            _shaderCount = shaders;
-            _worldCount = worlds;
-            _shotCount = shots;
-            TabPacks.Content = $"资源包 {packs}";
-            TabShaders.Content = $"光影 {shaders}";
-            TabWorlds.Content = $"存档 {worlds}";
-            TabShots.Content = $"截图 {shots}";
-            NotifyCounts();
+            SetCounts(packs, shaders, worlds, shots);
+            _ready = true;
             ApplyFilter();
         }
         catch (Exception ex)
@@ -106,7 +122,17 @@ public sealed partial class AssetsPage : Page, IPageSearchFilter
             _loading = false;
             LoadingPanel.Visibility = Visibility.Collapsed;
             RefreshButton.IsEnabled = true;
+            UpdateControls();
         }
+    }
+
+    private void UpdateControls()
+    {
+        var available = _ready && !_loading;
+        ImportButton.IsEnabled = available && !_importing;
+        OpenFolderButton.IsEnabled = available;
+        QueryBox.IsEnabled = available && _all.Any(item => item.Kind == _kind);
+        TabPacks.IsEnabled = TabShaders.IsEnabled = TabWorlds.IsEnabled = TabShots.IsEnabled = available;
     }
 
     /// <summary>存档在该实例的 saves 目录（隔离实例在实例目录里）；只列目录，不读 level.dat，避免每次刷新扫大文件。</summary>
@@ -193,8 +219,35 @@ public sealed partial class AssetsPage : Page, IPageSearchFilter
         return local.ToString("M月d日");
     }
 
+    private void SetCounts(int packs, int shaders, int worlds, int shots)
+    {
+        (_packCount, _shaderCount, _worldCount, _shotCount) = (packs, shaders, worlds, shots);
+        TabPacks.Content = $"资源包 {packs}";
+        TabShaders.Content = $"光影 {shaders}";
+        TabWorlds.Content = $"存档 {worlds}";
+        TabShots.Content = $"截图 {shots}";
+        NotifyCounts();
+    }
+
+    private void ShowNoInstance()
+    {
+        _ready = false;
+        EmptyPanel.Glyph = "\uE8B7";
+        EmptyPanel.Title = "尚未选择实例";
+        EmptyPanel.Hint = "请先选择一个已安装的实例，或前往「获取」安装游戏。";
+        RetryButton.Visibility = Visibility.Collapsed;
+        SelectInstanceButton.Visibility = Visibility.Visible;
+        EmptyHost.Visibility = Visibility.Visible;
+        PackList.Visibility = Visibility.Collapsed;
+    }
+
+    private void SelectInstance_Click(object sender, RoutedEventArgs e)
+        => App.MainWindow?.Navigate("versions");
+
     private void ShowError(string message)
     {
+        _ready = false;
+        SelectInstanceButton.Visibility = Visibility.Collapsed;
         EmptyPanel.Glyph = "\uE783";
         EmptyPanel.Title = "读取实例内容失败";
         EmptyPanel.Hint = ClipText(message);
@@ -209,7 +262,7 @@ public sealed partial class AssetsPage : Page, IPageSearchFilter
         ApplyFilter();
     }
 
-    public bool TryFocusSearch() => QueryBox.FocusInput();
+    public bool TryFocusSearch() => QueryBox.IsEnabled && QueryBox.FocusInput();
 
     public void ApplySearch(string query)
     {
@@ -220,6 +273,7 @@ public sealed partial class AssetsPage : Page, IPageSearchFilter
 
     private void ApplyFilter()
     {
+        if (!_ready) return; // 搜索和切换筛选不应覆盖加载失败状态。
         // 页内搜索框（QueryBox）按名称过滤，再按资源包/光影/存档/截图的当前页签筛选。
         IEnumerable<PackInfo> query = _all.Where(p => p.Kind == _kind);
         if (_query.Length > 0)
@@ -230,7 +284,8 @@ public sealed partial class AssetsPage : Page, IPageSearchFilter
         }
         var filtered = query.ToList();
         PackList.ItemsSource = filtered;
-        RetryButton.Visibility = Visibility.Collapsed;
+        RetryButton.Visibility = SelectInstanceButton.Visibility = Visibility.Collapsed;
+        UpdateControls();
         var folderLabel = _kind switch
         {
             "world" => "打开存档目录",
@@ -250,6 +305,13 @@ public sealed partial class AssetsPage : Page, IPageSearchFilter
 
         PackList.Visibility = Visibility.Collapsed;
         EmptyHost.Visibility = Visibility.Visible;
+        if (_query.Length != 0)
+        {
+            EmptyPanel.Glyph = "\uE721";
+            EmptyPanel.Title = "没有匹配的内容";
+            EmptyPanel.Hint = "试试更短的关键词，或清空搜索。";
+            return;
+        }
         switch (_kind)
         {
             case "world":
@@ -337,16 +399,19 @@ public sealed partial class AssetsPage : Page, IPageSearchFilter
 
     private async void Import_Click(object sender, RoutedEventArgs e)
     {
-        if (string.IsNullOrWhiteSpace(_versionId))
+        if (!_ready || _importing) return;
+        var (kind, versionId, gameDir, runDir) = (_kind, _versionId, _gameDir, _dir);
+        if (string.IsNullOrWhiteSpace(versionId))
         {
             ShowToast(InfoBarSeverity.Warning, "没有选择实例", "先在版本管理里选一个实例，再导入内容。");
             return;
         }
 
+        _importing = true;
         ImportButton.IsEnabled = false;
         try
         {
-            if (_kind == "world")
+            if (kind == "world")
             {
                 var folderPicker = new Windows.Storage.Pickers.FolderPicker
                 {
@@ -357,7 +422,7 @@ public sealed partial class AssetsPage : Page, IPageSearchFilter
                 var folder = await folderPicker.PickSingleFolderAsync();
                 if (folder is null) return;
 
-                var result = await App.Backend.ImportAssetAsync("world", _versionId, folder.Path, _gameDir);
+                var result = await App.Backend.ImportAssetAsync("world", versionId, folder.Path, gameDir, runDir);
                 ShowToast(result.Ok ? InfoBarSeverity.Success : InfoBarSeverity.Error,
                     result.Ok ? "已导入存档" : "导入失败", result.Message);
                 if (result.Ok) await LoadAsync();
@@ -375,14 +440,15 @@ public sealed partial class AssetsPage : Page, IPageSearchFilter
             var lastError = "";
             foreach (var file in files)
             {
-                var result = await App.Backend.ImportAssetAsync(_kind, _versionId, file.Path, _gameDir);
+                var result = await App.Backend.ImportAssetAsync(kind, versionId, file.Path, gameDir, runDir);
                 if (result.Ok) imported++;
                 else lastError = result.Message;
             }
 
             if (imported > 0)
             {
-                ShowToast(InfoBarSeverity.Success, "已导入",
+                ShowToast(imported == files.Count ? InfoBarSeverity.Success : InfoBarSeverity.Warning,
+                    imported == files.Count ? "已导入" : "部分导入",
                     imported == files.Count ? $"{imported} 个文件已导入。" : $"{imported} / {files.Count} 个文件已导入。{lastError}");
                 await LoadAsync();
             }
@@ -397,7 +463,8 @@ public sealed partial class AssetsPage : Page, IPageSearchFilter
         }
         finally
         {
-            ImportButton.IsEnabled = true;
+            _importing = false;
+            UpdateControls();
         }
     }
 
@@ -408,22 +475,24 @@ public sealed partial class AssetsPage : Page, IPageSearchFilter
     private async void ImportDatapack_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: string save } button || string.IsNullOrWhiteSpace(save)) return;
-        var picker = new Windows.Storage.Pickers.FileOpenPicker();
-        WinRT.Interop.InitializeWithWindow.Initialize(picker, App.MainWindow.WindowHandle);
-        picker.SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.Downloads;
-        picker.FileTypeFilter.Add(".zip");
-        picker.FileTypeFilter.Add(".jar");
-        var files = await picker.PickMultipleFilesAsync();
-        if (files is null || files.Count == 0) return;
-
+        if (!_ready) return;
+        var (versionId, gameDir, runDir) = (_versionId, _gameDir, _dir); // 固定点选的实例，而不是选择器返回时的当前实例。
         button.IsEnabled = false;
         try
         {
+            var picker = new Windows.Storage.Pickers.FileOpenPicker();
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, App.MainWindow.WindowHandle);
+            picker.SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.Downloads;
+            picker.FileTypeFilter.Add(".zip");
+            picker.FileTypeFilter.Add(".jar");
+            var files = await picker.PickMultipleFilesAsync();
+            if (files is null || files.Count == 0) return;
+
             var ok = 0;
             var lastError = "";
             foreach (var file in files)
             {
-                var result = await App.Backend.InstallDatapackAsync(_versionId, save, file.Path);
+                var result = await App.Backend.InstallDatapackAsync(versionId, save, file.Path, gameDir, runDir);
                 if (result.Ok) ok++;
                 else lastError = result.Message;
             }
@@ -434,6 +503,10 @@ public sealed partial class AssetsPage : Page, IPageSearchFilter
             else
                 ShowToast(InfoBarSeverity.Error, "导入失败", lastError);
         }
+        catch (Exception ex)
+        {
+            ShowToast(InfoBarSeverity.Error, "导入失败", Diagnostics.FriendlyMessage(ex));
+        }
         finally
         {
             button.IsEnabled = true;
@@ -441,6 +514,7 @@ public sealed partial class AssetsPage : Page, IPageSearchFilter
     }
     private void OpenFolder_Click(object sender, RoutedEventArgs e)
     {
+        if (!_ready || string.IsNullOrWhiteSpace(_dir)) return;
         var folder = _kind switch
         {
             "world" => _savesDir,

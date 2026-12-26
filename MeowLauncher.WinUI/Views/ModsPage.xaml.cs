@@ -24,6 +24,11 @@ public sealed partial class ModsPage : Page, IPageSearchFilter
     private bool _vanilla;
     private bool _loading;
     private bool _busy;
+    private bool _ready;
+    private sealed record ModTarget(string Version, string Root, string Run);
+    private ModTarget? CurrentTarget => _ready && !_loading && _versionId.Length > 0
+        && Path.IsPathFullyQualified(_dir) && Path.IsPathFullyQualified(_versionRoot) && Path.GetDirectoryName(_dir) is { } run
+        ? new(_versionId, _versionRoot, run) : null;
     private string _filter = "all";
     private bool _suppressFilter;
 
@@ -55,28 +60,53 @@ public sealed partial class ModsPage : Page, IPageSearchFilter
     {
         if (_loading) return;
         _loading = true;
+        _ready = false;
+        UpdateControls();
+        var previous = (_versionId, _versionRoot);
+        _versionId = _versionRoot = "";
+        _all.Clear();
+        _items.Clear();
+        _dir = "";
+        ModCountText.Text = "";
         LoadingPanel.Visibility = Visibility.Visible;
         EmptyHost.Visibility = Visibility.Collapsed;
-        RetryButton.Visibility = Visibility.Collapsed;
+        RetryButton.Visibility = SelectInstanceButton.Visibility = Visibility.Collapsed;
         ModList.Visibility = Visibility.Collapsed;
         RefreshButton.IsEnabled = false;
         try
         {
             var snapshot = App.MainWindow?.Snapshot ?? await App.Backend.GetSnapshotAsync();
-            _versionId = snapshot?.Current?.Id ?? snapshot?.Selected ?? "";
-            _versionRoot = snapshot?.Current?.Root ?? snapshot?.GameDir ?? "";
-            if (string.IsNullOrWhiteSpace(_versionId))
+            if (snapshot is not { Ok: true })
             {
-                ShowError("没有选择实例，请先在版本管理中选一个。");
+                ShowError("后台无响应，请重新读取。");
+                return;
+            }
+            if (snapshot.Current is not { } current || string.IsNullOrWhiteSpace(current.Id))
+            {
+                _updates.Clear();
+                ShowNoInstance();
+                return;
+            }
+            _versionId = current.Id;
+            _versionRoot = string.IsNullOrWhiteSpace(current.Root) ? snapshot.GameDir : current.Root;
+            if (previous != (_versionId, _versionRoot)) _updates.Clear();
+            if (!Path.IsPathFullyQualified(_versionRoot))
+            {
+                ShowError("找不到实例的游戏目录，请重新选择实例。");
                 return;
             }
 
-            _vanilla = string.IsNullOrWhiteSpace(snapshot?.Current?.Loader)
-                || snapshot.Current.Loader.Equals("vanilla", StringComparison.OrdinalIgnoreCase);
+            _vanilla = string.IsNullOrWhiteSpace(current.Loader)
+                || current.Loader.Equals("vanilla", StringComparison.OrdinalIgnoreCase);
             var result = await App.Backend.GetModsAsync(_versionId, _versionRoot);
-            if (result is null || !result.Ok)
+            if (result is not { Ok: true } || !Path.IsPathFullyQualified(result.Dir))
             {
-                ShowError(result?.Message ?? "读取 Mod 列表失败。");
+                ShowError(result is { Ok: false } ? result.Message : "无法读取实例的 Mod 目录。");
+                return;
+            }
+            if (!string.Equals(result.Version, _versionId, StringComparison.OrdinalIgnoreCase))
+            {
+                ShowError("实例已改变，请重新读取。");
                 return;
             }
 
@@ -86,6 +116,7 @@ public sealed partial class ModsPage : Page, IPageSearchFilter
             // 检查更新的结果跟着文件名带过来；文件已被换掉/删掉的自然对不上，就不再显示。
             foreach (var mod in _all)
                 if (_updates.TryGetValue(mod.File, out var pending)) mod.Update = pending;
+            _ready = true;
             ApplyFilter();
         }
         catch (Exception ex)
@@ -97,11 +128,45 @@ public sealed partial class ModsPage : Page, IPageSearchFilter
             _loading = false;
             LoadingPanel.Visibility = Visibility.Collapsed;
             RefreshButton.IsEnabled = true;
+            UpdateControls();
         }
     }
 
+    private void UpdateControls()
+    {
+        var available = _ready && !_loading;
+        var hasMods = available && _all.Count > 0;
+        ImportButton.IsEnabled = available && !_busy;
+        OpenFolderButton.IsEnabled = available;
+        CheckUpdatesButton.IsEnabled = hasMods && !_busy;
+        QueryBox.IsEnabled = hasMods;
+        FilterAll.IsEnabled = FilterEnabled.IsEnabled = FilterDisabled.IsEnabled = hasMods;
+        if (!hasMods)
+        {
+            QueryBox.IsFilter = false;
+            FilterEnabled.Visibility = FilterDisabled.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void ShowNoInstance()
+    {
+        _ready = false;
+        EmptyPanel.Glyph = "\uE8B7";
+        EmptyPanel.Title = "尚未选择实例";
+        EmptyPanel.Hint = "请先选择一个已安装的实例，或前往「获取」安装游戏。";
+        RetryButton.Visibility = Visibility.Collapsed;
+        SelectInstanceButton.Visibility = Visibility.Visible;
+        EmptyHost.Visibility = Visibility.Visible;
+        ModList.Visibility = Visibility.Collapsed;
+    }
+
+    private void SelectInstance_Click(object sender, RoutedEventArgs e)
+        => App.MainWindow?.Navigate("versions");
+
     private void ShowError(string message)
     {
+        _ready = false;
+        SelectInstanceButton.Visibility = Visibility.Collapsed;
         EmptyPanel.Glyph = "\uE783";
         EmptyPanel.Title = "读取 Mod 列表失败";
         EmptyPanel.Hint = ClipText(message);
@@ -116,7 +181,7 @@ public sealed partial class ModsPage : Page, IPageSearchFilter
         ApplyFilter();
     }
 
-    public bool TryFocusSearch() => QueryBox.FocusInput();
+    public bool TryFocusSearch() => QueryBox.IsEnabled && QueryBox.FocusInput();
 
     public void ApplySearch(string query)
     {
@@ -127,6 +192,7 @@ public sealed partial class ModsPage : Page, IPageSearchFilter
 
     private void ApplyFilter()
     {
+        if (!_ready) return;
         var enabled = _all.Count(m => m.Enabled);
         var disabled = _all.Count - enabled;
         FilterEnabled.Visibility = enabled > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -162,7 +228,7 @@ public sealed partial class ModsPage : Page, IPageSearchFilter
         _items.Clear();
         foreach (var mod in list) _items.Add(mod);
         EmptyPanel.Glyph = "\uE8B7";
-        RetryButton.Visibility = Visibility.Collapsed;
+        RetryButton.Visibility = SelectInstanceButton.Visibility = Visibility.Collapsed;
 
         if (list.Count > 0)
         {
@@ -177,6 +243,12 @@ public sealed partial class ModsPage : Page, IPageSearchFilter
         {
             EmptyPanel.Title = _vanilla ? "原版实例不支持加载模组" : "这个实例还没有 Mod";
             EmptyPanel.Hint = _vanilla ? "可前往修改版本页加装mod加载器。" : "可前往在线资源页下载，或将已有mod的拖入此窗口或文件夹。";
+        }
+        else if (_query.Length != 0)
+        {
+            EmptyPanel.Glyph = "\uE721";
+            EmptyPanel.Title = "没有匹配的 Mod";
+            EmptyPanel.Hint = "试试更短的关键词，或清空搜索。";
         }
         else
         {
@@ -214,9 +286,9 @@ public sealed partial class ModsPage : Page, IPageSearchFilter
 
     private async void CheckUpdates_Click(object sender, RoutedEventArgs e)
     {
-        if (_busy || string.IsNullOrWhiteSpace(_versionId)) return;
+        if (_busy || CurrentTarget is null || _all.Count == 0) return;
         _busy = true;
-        CheckUpdatesButton.IsEnabled = false;
+        UpdateControls();
         CheckUpdatesText.Text = "正在检查…";
         try
         {
@@ -239,7 +311,7 @@ public sealed partial class ModsPage : Page, IPageSearchFilter
         finally
         {
             _busy = false;
-            CheckUpdatesButton.IsEnabled = true;
+            UpdateControls();
             CheckUpdatesText.Text = "检查更新";
         }
     }
@@ -251,6 +323,7 @@ public sealed partial class ModsPage : Page, IPageSearchFilter
         if (!_updates.TryGetValue(file, out var update)) return;
 
         _busy = true;
+        UpdateControls();
         button.IsEnabled = false;
         button.Content = "更新中…";
         try
@@ -263,6 +336,7 @@ public sealed partial class ModsPage : Page, IPageSearchFilter
         finally
         {
             _busy = false;
+            UpdateControls();
         }
     }
 
@@ -314,6 +388,7 @@ public sealed partial class ModsPage : Page, IPageSearchFilter
         if (mod is null || !mod.CanMove) return;
 
         _busy = true;
+        UpdateControls();
         button.IsEnabled = false;
         try
         {
@@ -324,71 +399,42 @@ public sealed partial class ModsPage : Page, IPageSearchFilter
         finally
         {
             _busy = false;
+            UpdateControls();
             button.IsEnabled = true;
         }
     }
     private async void Toggle_Click(object sender, RoutedEventArgs e)
     {
-        if (_busy) return;
+        if (_busy || CurrentTarget is not { } target) return;
         if (sender is not Button { Tag: string file } button || string.IsNullOrWhiteSpace(file)) return;
 
         _busy = true;
+        UpdateControls();
         button.IsEnabled = false;
         try
         {
-            var result = await App.Backend.ToggleModAsync(file);
-            if (!result.Ok && result.Message.Contains("PermissionError", StringComparison.OrdinalIgnoreCase))
-            {
-                result = ToggleLocally(file);
-            }
+            var result = await App.Backend.ToggleModAsync(file, target.Version, target.Root, target.Run);
             ShowToast(result.Message, result.Ok ? InfoBarSeverity.Success : InfoBarSeverity.Error);
             await LoadAsync();
         }
         finally
         {
             _busy = false;
+            UpdateControls();
             button.IsEnabled = true;
-        }
-    }
-
-    private BackendResult ToggleLocally(string file)
-    {
-        try
-        {
-            var probe = Path.Combine(_dir, ".meow-write-test");
-            File.WriteAllText(probe, "probe");
-            File.Delete(probe);
-        }
-        catch (Exception ex)
-        {
-            return new BackendResult(false, $"写入测试失败：{ex.GetType().Name}: {ex.Message}");
-        }
-        try
-        {
-            var path = Path.Combine(_dir, file);
-            if (!File.Exists(path)) return new BackendResult(false, "找不到 Mod 文件。");
-            var next = path.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase)
-                ? path[..^".disabled".Length]
-                : path + ".disabled";
-            File.Move(path, next);
-            return new BackendResult(true, next.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase) ? "已停用" : "已启用");
-        }
-        catch (Exception ex)
-        {
-            return new BackendResult(false, $"{ex.GetType().Name}: {ex.Message}");
         }
     }
 
     private async void Delete_Click(object sender, RoutedEventArgs e)
     {
-        if (_busy) return;
+        if (_busy || CurrentTarget is not { } target) return;
         if (sender is not Button { Tag: string file } button || string.IsNullOrWhiteSpace(file)) return;
 
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
             Title = "移除 Mod",
-            Content = $"是否将 {file}移动到回收站？这将不会直接删除它！",
+            Content = $"将「{target.Version}」中的 {file} 移到回收目录？",
             PrimaryButtonText = "移到回收目录",
             CloseButtonText = "取消",
             DefaultButton = ContentDialogButton.Close,
@@ -396,40 +442,40 @@ public sealed partial class ModsPage : Page, IPageSearchFilter
 
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
         _busy = true;
+        UpdateControls();
         button.IsEnabled = false;
         try
         {
-            var result = await App.Backend.DeleteModAsync(file);
+            var result = await App.Backend.DeleteModAsync(file, target.Version, target.Root, target.Run);
             ShowToast(result.Message, result.Ok ? InfoBarSeverity.Success : InfoBarSeverity.Error);
             await LoadAsync();
         }
         finally
         {
             _busy = false;
+            UpdateControls();
             button.IsEnabled = true;
         }
     }
 
     private async void Import_Click(object sender, RoutedEventArgs e)
     {
-        if (_busy || _loading) return;
-        if (string.IsNullOrWhiteSpace(_versionId))
+        if (_busy || CurrentTarget is not { } target) return;
+        try
         {
-            ShowToast("没有选择实例，先在版本管理里选一个。", InfoBarSeverity.Warning);
-            return;
+            var picker = new Windows.Storage.Pickers.FileOpenPicker();
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, App.MainWindow.WindowHandle);
+            picker.SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.Downloads;
+            foreach (var ext in new[] { ".jar", ".zip" }) picker.FileTypeFilter.Add(ext);
+            var files = await picker.PickMultipleFilesAsync();
+            if (files.Count > 0) await ImportModsAsync(files, target);
         }
-
-        var picker = new Windows.Storage.Pickers.FileOpenPicker();
-        WinRT.Interop.InitializeWithWindow.Initialize(picker, App.MainWindow.WindowHandle);
-        picker.SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.Downloads;
-        foreach (var ext in new[] { ".jar", ".zip" }) picker.FileTypeFilter.Add(ext);
-        var files = await picker.PickMultipleFilesAsync();
-        if (files.Count > 0) await ImportModsAsync(files);
+        catch (Exception ex) { ShowToast($"无法选择文件：{ex.Message}", InfoBarSeverity.Error); }
     }
 
     private void Mods_DragOver(object sender, DragEventArgs e)
     {
-        if (_busy || _loading || _versionId.Length == 0 || !e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+        if (_busy || CurrentTarget is null || !e.DataView.Contains(StandardDataFormats.StorageItems)) return;
         e.AcceptedOperation = DataPackageOperation.Copy;
         e.DragUIOverride.Caption = $"导入 Mod 到 {_versionId}";
         e.Handled = true;
@@ -437,7 +483,7 @@ public sealed partial class ModsPage : Page, IPageSearchFilter
 
     private async void Mods_Drop(object sender, DragEventArgs e)
     {
-        if (_busy || _loading || !e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+        if (_busy || CurrentTarget is not { } target || !e.DataView.Contains(StandardDataFormats.StorageItems)) return;
         e.Handled = true;
         var deferral = e.GetDeferral();
         List<StorageFile> files;
@@ -459,28 +505,21 @@ public sealed partial class ModsPage : Page, IPageSearchFilter
             ShowToast("请拖入 .jar 或 .zip Mod 文件。整合包请拖到「获取」页。", InfoBarSeverity.Warning);
             return;
         }
-        await ImportModsAsync(files);
+        await ImportModsAsync(files, target);
     }
 
-    private async Task ImportModsAsync(IReadOnlyList<StorageFile> files)
+    private async Task ImportModsAsync(IReadOnlyList<StorageFile> files, ModTarget target)
     {
-        if (_busy || _loading) return;
-        var version = _versionId;
-        var root = _versionRoot;
-        if (version.Length == 0)
-        {
-            ShowToast("没有选择实例，先在版本管理里选一个。", InfoBarSeverity.Warning);
-            return;
-        }
-
+        if (_busy) { ShowToast("正在操作其他 Mod，请稍后再导入。", InfoBarSeverity.Warning); return; }
         _busy = true;
+        UpdateControls();
         try
         {
             var imported = 0;
             var lastError = "";
             foreach (var file in files)
             {
-                var result = await App.Backend.ImportAssetAsync("mod", version, file.Path, root);
+                var result = await App.Backend.ImportAssetAsync("mod", target.Version, file.Path, target.Root, target.Run);
                 if (result.Ok) imported++;
                 else lastError = result.Message;
             }
@@ -490,13 +529,13 @@ public sealed partial class ModsPage : Page, IPageSearchFilter
                 ShowToast(string.IsNullOrWhiteSpace(lastError) ? "没有可导入的 Mod。" : lastError, InfoBarSeverity.Error);
                 return;
             }
-            ShowToast(imported == files.Count ? $"已导入 {imported} 个 Mod 到 {version}。"
+            ShowToast(imported == files.Count ? $"已导入 {imported} 个 Mod 到 {target.Version}。"
                 : $"已导入 {imported} / {files.Count} 个 Mod。{lastError}",
                 imported == files.Count ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
             await LoadAsync();
         }
         catch (Exception ex) { ShowToast($"导入 Mod 失败：{ex.Message}", InfoBarSeverity.Error); }
-        finally { _busy = false; }
+        finally { _busy = false; UpdateControls(); }
     }
 
     private async void Refresh_Click(object sender, RoutedEventArgs e) => await LoadAsync();
@@ -516,7 +555,7 @@ public sealed partial class ModsPage : Page, IPageSearchFilter
 
     private void OpenFolder_Click(object sender, RoutedEventArgs e)
     {
-        if (string.IsNullOrWhiteSpace(_dir)) return;
+        if (CurrentTarget is null) return;
         try
         {
             Process.Start(new ProcessStartInfo

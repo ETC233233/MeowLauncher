@@ -147,7 +147,7 @@ public sealed partial class OnlinePage : Page, IPageSearchFilter
                        ?? await App.Backend.GetSnapshotAsync(false);
         var versions = snapshot?.Versions ?? new List<VersionInfo>();
 
-        var current = snapshot?.Current?.Id ?? snapshot?.Selected ?? "";
+        var current = snapshot?.Current?.Id ?? "";
         _installTo = string.IsNullOrWhiteSpace(current) ? "" : current;
         _installRoot = snapshot?.Current?.Root ?? "";
 
@@ -750,6 +750,7 @@ public sealed partial class OnlinePage : Page, IPageSearchFilter
         foreach (var button in new[] { CatAll, CatMod, CatModpack, CatResourcepack, CatShader, CatDatapack })
         {
             var active = button.Tag as string == _category;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(button, active ? "已选中" : "");
             // 选中 = 品牌绿浅底 + 左侧绿条（固定品牌色，不跟主题强调色走）
             button.Background = active
                 ? PagePalette.ThemeBrush("AppBrandSoftBrush")

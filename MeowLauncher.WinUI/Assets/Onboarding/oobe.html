@@ -78,6 +78,10 @@ html[data-theme="dark"] .page-error{color:#FF99A4}
 .dot{width:16px;height:16px;border-radius:50%;border:1.4px solid var(--sub2);flex:0 0 16px}
 .dot.on{border-color:var(--accent);background:var(--accent);box-shadow:inset 0 0 0 3px var(--panel)}
 .t{font-size:13.5px}.d{font-size:12px;color:var(--sub);margin-top:2px}.badge{margin-left:auto;font-size:12px;color:var(--sub)}.del{margin-left:auto;font-size:15px;line-height:1;color:var(--sub);padding:4px 7px;border-radius:4px;cursor:pointer}.badge+.del{margin-left:8px}.del:hover{background:var(--soft);color:#C4314B}
+/* Long Windows paths must give the directory badge/remove button their own space. */
+#opts .dir-path{flex:1 1 0;min-width:0}
+#opts .dir-path .t{overflow-wrap:anywhere}
+#opts .dir-path~.badge,#opts .dir-path~.del{flex:0 0 auto;white-space:nowrap}
 .opt{display:flex;align-items:center;gap:12px;width:100%;height:56px;border-radius:6px;padding:0 18px;font-size:14px;cursor:pointer;border:2px solid transparent;transition:box-shadow .15s,transform .12s,border-color .2s ease}
 .opt+.opt{margin-top:10px}.opt:hover{transform:translateY(-1px)}
 .opt.l{background:#FFFFFF;color:#191919;box-shadow:0 1px 2px rgba(16,26,44,.10)}
@@ -719,13 +723,13 @@ function fillAccountSummary(){
  const acc=HOST.account||{};
  sums[0].textContent=acc.name||'未登录';
  sums[1].textContent=acc.name?(acc.typeDisplay||(acc.kind==='offline'?'离线账户':'正版账号')):'还没有账户';
- if(HOST.defaultDir)sums[4].textContent=HOST.selectedDir||HOST.defaultDir;
+ if(HOST.defaultDir){sums[4].textContent=HOST.selectedDir||HOST.defaultDir;sums[4].title=sums[4].textContent;}
 }
 
 function fillDirs(){
  const ob=document.getElementById('opts');if(!ob||!HOST.defaultDir)return;
  const esc=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;');
- const row=(cls,dot,t,d,badge,del)=>'<div class="row '+cls+'"><div class="dot '+dot+'"></div><div><div class="t">'+esc(t)+'</div><div class="d">'+esc(d)+'</div></div>'+(badge?'<span class="badge">'+esc(badge)+'</span>':'')+(del?'<span class="del" title="移除">×</span>':'')+'</div>';
+ const row=(cls,dot,t,d,badge,del)=>'<div class="row '+cls+'"><div class="dot '+dot+'"></div><div class="dir-path"><div class="t">'+esc(t)+'</div><div class="d">'+esc(d)+'</div></div>'+(badge?'<span class="badge">'+esc(badge)+'</span>':'')+(del?'<span class="del" title="移除">×</span>':'')+'</div>';
  let html=row('own'+((HOST.selectedDir||HOST.defaultDir)===HOST.defaultDir?' sel':''),(HOST.selectedDir||HOST.defaultDir)===HOST.defaultDir?'on':'',HOST.defaultDir,'将会自动创建','推荐',false);
  for(const d of (HOST.dirs||[])){html+=row(HOST.selectedDir===d.path?'sel':'',HOST.selectedDir===d.path?'on':'',d.path,(d.versions>0?d.versions+' 个版本':'目录里还没有版本'),d.recent?'最近使用':'',true)}
  ob.innerHTML=html;

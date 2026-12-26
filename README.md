@@ -38,7 +38,7 @@ MeowLauncher 是一款面向 Windows 的开源 Minecraft: Java Edition 启动器
 
 ![MeowLauncher 获取页面](assets/readme/get.png)
 
-*以上为仓库已有的真实界面截图，最新开发版本的界面可能有所变化。*
+*以上为 1.0.0-01226-23 Beta 候选在 Windows 上的真实运行截图，尚未作为公开版本发布。*
 
 ## 下载与安装
 
@@ -48,6 +48,8 @@ MeowLauncher 是一款面向 Windows 的开源 Minecraft: Java Edition 启动器
 | --- | --- |
 | 安装版 `MeowLauncher-Setup-…-Beta.exe` | 运行安装程序，按照提示完成安装。 |
 | 便携版 `MeowLauncher-…-win-x64-portable.zip` | 完整解压至有写入权限的目录，再运行 `MeowLauncher.WinUI.exe`。 |
+
+> **旧 Beta 便携版首次升级：** 较早版本的更新助手不识别新版 WinUI 界面资源（XBF），原地更新会在替换文件前停止。请从发行页下载完整的新便携包，解压到新的文件夹，不要覆盖或删除旧版本。先备份原游戏目录（包括旧启动器文件夹内可能存在的 `.minecraft`、存档及实例数据）和 `%APPDATA%\MeowLauncher` 中的设置；打开新版后，在游戏目录管理中确认或添加原目录。确认实例和存档都正常显示后，再考虑处理旧启动器文件。
 
 ### 系统要求
 
@@ -75,7 +77,7 @@ MeowLauncher 是一款面向 Windows 的开源 Minecraft: Java Edition 启动器
 | Horizon 26.3 接入 | 已接入开发版，待完整安装与启动验收 |
 | Minecraft 官方玩家系统接入 | 开发与测试中 |
 | 联机房间、邀请及中继连接 | 开发者测试，暂不公开 |
-| Meow Doctor：游戏故障诊断与 Mod 依赖检查 | 规划中 |
+| Meow Doctor：游戏故障诊断与 Mod 依赖检查 | 仅 Review 开发版保留本地检查；1.0 Beta 与正式版暂不开放，后续版本再推出 |
 
 路线图代表项目的发展方向，并非具体发布时间承诺。
 
@@ -115,6 +117,7 @@ Debug 默认使用 Review 开发通道，版本及通道定义见 [version.props
 ```powershell
 python tools/selfcheck_backend.py 26.3
 python tools/dl_selftest.py
+python tools/doctor_selftest.py
 ```
 
 更多说明见 [tools/README.md](tools/README.md)。内部打包、截图和发版脚本未随公开仓库分发。

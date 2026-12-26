@@ -18,6 +18,15 @@ def github_release_urls(version: str, name: str):
     return f"{GITHUB_RELEASES}/tag/{tag}", f"{GITHUB_RELEASES}/download/{tag}/{quote(name, safe='')}"
 
 
+def app_xbf_paths():
+    """Compile-time XAML paths the unpackaged WinUI application needs at runtime."""
+    app = Path(__file__).resolve().parents[1] / "MeowLauncher.WinUI"
+    xaml = [app / "App.xaml", app / "MainWindow.xaml"]
+    for directory in ("Controls", "Views", "Themes"):
+        xaml.extend((app / directory).rglob("*.xaml"))
+    return {p.relative_to(app).with_suffix(".xbf").as_posix() for p in xaml}
+
+
 def package(source: Path, output: Path, version: str, channel: str):
     if not re.fullmatch(r"\d+\.\d+\.\d+(?:-\d{5,}-\d+)?", version):
         raise ValueError("Invalid public version")
@@ -25,6 +34,7 @@ def package(source: Path, output: Path, version: str, channel: str):
         raise ValueError("Version and channel disagree")
     if not (source / "MeowLauncher.Updater.exe").is_file():
         raise ValueError("Publish the updater-enabled launcher before packaging")
+    xbf = app_xbf_paths()
     files = []
     for p in source.rglob("*"):
         if p.is_symlink():
@@ -33,10 +43,15 @@ def package(source: Path, output: Path, version: str, channel: str):
             continue
         rel = p.relative_to(source).as_posix()
         parts = rel.split("/")
-        if rel == "meow-update.json":
+        if rel in {"meow-update.json", ".meow-update.lock"}:
             continue
         if any(x.lower() in {"__pycache__", "webview2", "ebwebview", ".minecraft", "logs", "_archive", ".git"}
                or x.lower().endswith(".webview2") for x in parts):
+            continue
+        if rel in xbf:
+            if p.stat().st_size == 0:
+                raise ValueError(f"Empty compiled XAML resource: {rel}")
+            files.append(rel)
             continue
         if len(parts) > 1 and parts[0] not in {"Assets", "Backend", "Licenses"}:
             raise ValueError(f"Unexpected program directory: {rel}")
@@ -44,7 +59,7 @@ def package(source: Path, output: Path, version: str, channel: str):
             raise ValueError(f"Unexpected root file: {rel}")
         files.append(rel)
     required = {"MeowLauncher.WinUI.exe", "MeowLauncher.WinUI.dll", "MeowLauncher.WinUI.pri", "Backend/sidecar.py",
-                "MeowLauncher.Updater.exe", "MeowLauncher.Updater.dll"}
+                "MeowLauncher.Updater.exe", "MeowLauncher.Updater.dll"} | xbf
     if not required.issubset(files):
         raise ValueError("Missing program files: " + str(required.difference(files)))
     output.mkdir(parents=True, exist_ok=True)

@@ -10,6 +10,10 @@
 from __future__ import annotations
 
 import base64
+import copy
+from contextlib import contextmanager
+from contextvars import ContextVar
+from functools import wraps
 import ctypes
 import errno
 import hashlib
@@ -30,6 +34,7 @@ import urllib.request
 from urllib.error import HTTPError, URLError
 
 _EMIT_LOCK = threading.Lock()
+_OPERATION_ROOT = ContextVar("meow_operation_root", default=None)
 
 
 def _emit_json(obj) -> None:
@@ -60,9 +65,13 @@ for _p in (_ROOT, _HERE if (_HERE / "ml2").is_dir() else None):
         sys.path.insert(0, str(_p))
 
 
+from ml2.state_io import atomic_json, lock_file, BusyError, merge_edits
+from ml2.instance_paths import (NESTED_GAME_DIR, NESTED_GAME_DIR_HINT, NestedGameDirectoryError,
+                                contains_nested_game_dir, instance_dir, linked, regular_entry,
+                                root_key, same_id, same_root, valid_id)
 from ml2.launch_profile import (
     apply_memory_estimate, instance_key, instance_record, jvm_defaults, merge_jvm_defaults,
-    recommended_java_major,
+    normalize_instance_table, recommended_java_major,
     resolve_launch_profile, save_instance_java,
 )
 
@@ -80,24 +89,64 @@ def _instance_console_enabled(instance_dir: Path) -> bool:
         return False
 
 
-def load_settings() -> dict:
+class _Settings(dict):
+    def __init__(self, data):
+        super().__init__(data)
+        self.before = copy.deepcopy(data)
+
+
+def _read_settings() -> dict:
     try:
-        # utf-8-sig：被 PowerShell / 记事本重写过的配置会带 BOM，严格 utf-8 会解析失败，
-        # 然后 load_settings 返回 {}，界面就变成「未登录、没有实例」。读取必须容忍 BOM。
         with open(settings_path(), encoding="utf-8-sig") as f:
             data = json.load(f)
-        return data if isinstance(data, dict) else {}
-    except Exception:
+    except FileNotFoundError:
         return {}
+    if not isinstance(data, dict):
+        raise ValueError("启动器设置格式无效，未覆盖。")
+    # Bind old name-only keys BEFORE a user selects another root.
+    owner = game_dir(data, use_override=False)
+    hidden = data.get("hiddenVersions")
+    if isinstance(hidden, dict):
+        for rec in hidden.values():
+            if isinstance(rec, dict) and not rec.get("root"):
+                rec["root"] = str(owner)
+    for field in ("perInstance", "lastPlayed"):
+        table = data.get(field)
+        if isinstance(table, dict):
+            data[field] = normalize_instance_table(table, owner, timestamps=field == "lastPlayed")
+    return data
+
+
+def load_settings(*, strict: bool = False) -> dict:
+    try:
+        return _Settings(_read_settings())
+    except (OSError, ValueError, RecursionError):
+        if strict:
+            raise
+        return _Settings({})
 
 
 def save_settings(st: dict) -> None:
     path = settings_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".meowtmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(st, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, path)
+    with lock_file(path.with_suffix(".lock")):
+        if isinstance(st, _Settings):
+            combined = merge_edits(_read_settings(), st.before, st)
+            atomic_json(path, combined)
+            st.before = copy.deepcopy(dict(st))
+        else:
+            atomic_json(path, st)
+
+
+@contextmanager
+def _edit_settings():
+    """Short settings transaction for account writers (never hold across network I/O)."""
+    path = settings_path()
+    with lock_file(path.with_suffix(".lock")):
+        st = _Settings(_read_settings())
+        yield st
+        if st != st.before:
+            atomic_json(path, st)
+            st.before = copy.deepcopy(dict(st))
 
 
 # -- 版本隔离：把「设置里的显式开关」注入 ml2.isolation，core/net 都只问它
@@ -148,15 +197,7 @@ def _load_running() -> list[dict]:
 
 
 def _save_running(rows: list[dict]) -> None:
-    path = running_path()
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(path.suffix + ".meowtmp")
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(rows, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, path)
-    except Exception:
-        pass
+    atomic_json(running_path(), rows)
 
 
 _STILL_ACTIVE = 259
@@ -223,10 +264,7 @@ def _filetime_to_unix_ms(stamp: int) -> int:
 
 
 def _same_dir(a: str, b: str) -> bool:
-    try:
-        return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
-    except Exception:
-        return str(a).casefold() == str(b).casefold()
+    return same_root(a, b)
 
 
 def pid_alive(pid: int, row: dict | None = None) -> bool:
@@ -271,11 +309,43 @@ def pid_alive(pid: int, row: dict | None = None) -> bool:
 
 
 def _prune_running() -> list[dict]:
+    with lock_file(running_path().with_suffix(".lock")):
+        return _prune_running_locked()
+
+
+def _prune_running_locked() -> list[dict]:
     rows = _load_running()
     alive = [row for row in rows if pid_alive(int(row.get("pid") or 0), row)]
     if len(alive) != len(rows):
         _save_running(alive)
     return alive
+
+
+def _record_running(pid, vid, mc, log_path):
+    ident = _process_identity(pid)
+    with lock_file(running_path().with_suffix(".lock")):
+        rows = [r for r in _prune_running_locked() if not _running_here(r, vid, mc)]
+        rows.append({"pid": pid, "version": vid, "root": str(mc), "startedAt": int(time.time() * 1000),
+                     "log": log_path, "image": str(ident.get("image") or ""), "created": int(ident.get("created") or 0)})
+        _save_running(rows)
+
+
+def _record_started(st, vid, mc, pid, log_path):
+    warnings = []
+    if pid:
+        try:
+            _record_running(pid, vid, mc, log_path)
+        except (OSError, BusyError, ValueError) as exc:
+            warnings.append(f"进程 {pid} 已启动，但无法保存运行记录：{exc}")
+    try:
+        played = st.get("lastPlayed")
+        if not isinstance(played, dict):
+            played = st["lastPlayed"] = {}
+        played[instance_key(mc, vid)] = int(time.time() * 1000)
+        save_settings(st)
+    except (OSError, BusyError, ValueError) as exc:
+        warnings.append(f"无法保存上次游玩时间：{exc}")
+    return "；".join(warnings)
 
 
 def running_versions() -> dict:
@@ -311,7 +381,12 @@ def _kill_tree(pid: int) -> bool:
 
 
 def stop_game(vid: str = "", pid: int = 0, root: str = "") -> dict:
-    rows = _prune_running()
+    with lock_file(running_path().with_suffix(".lock")):
+        return _stop_game_locked(vid, pid, root)
+
+
+def _stop_game_locked(vid, pid, root):
+    rows = _prune_running_locked()
     want_root = str(root or "").strip()
     if not want_root and not pid:
         # 按实例名结束时必须限定到同一个游戏目录，避免不同目录下的同名实例被一起结束。
@@ -331,7 +406,7 @@ def stop_game(vid: str = "", pid: int = 0, root: str = "") -> dict:
     targets = []
     for row in rows:
         row_pid = int(row.get("pid") or 0)
-        if pid and row_pid == pid and same_root(row):
+        if pid and row_pid == pid and (not vid or same_id(row.get("version", ""), vid)) and same_root(row):
             targets.append(row)
         elif not pid and vid and str(row.get("version") or "") == vid and same_root(row):
             targets.append(row)
@@ -364,23 +439,49 @@ def add_offline_account(name: str, variant: str = "classic") -> dict:
     root = Path(os.getcwd())
     sys.path.insert(0, str(root))
     from ml2 import core
-    st = load_settings()
-    accounts = st.get("accounts")
-    if not isinstance(accounts, list):
-        accounts = []
-    # 重名不拦截：重复添加视为新增一个账户条目（同名同 UUID）。
-    acc = {"type": "offline", "name": name, "uuid": core.offline_uuid(name),
-           "skinVariant": variant}
-    accounts.append(acc)
-    st["accounts"] = accounts
-    st["active"] = _acc_key(acc)
-    st["activePinned"] = True
-    st["player"] = name
-    st.pop("noAccount", None)
-    save_settings(st)
+    with _edit_settings() as st:
+        accounts = st.get("accounts")
+        if not isinstance(accounts, list):
+            accounts = []
+        # 重名不拦截：重复添加视为新增一个账户条目（同名同 UUID）。
+        acc = {"type": "offline", "name": name, "uuid": core.offline_uuid(name),
+               "skinVariant": variant}
+        accounts.append(acc)
+        st["accounts"] = accounts
+        st["active"] = _acc_key(acc)
+        st["activePinned"] = True
+        st["player"] = name
+        st.pop("noAccount", None)
     return {"ok": True, "message": f"已添加离线账号 {name}",
             "account": {"name": name, "type": "offline", "uuid": acc["uuid"], "variant": variant},
             "active": st["active"]}
+
+
+def _same_microsoft_account(left: dict, right: dict) -> bool:
+    def key(acc):
+        return str(acc.get("uuid") or "").replace("-", "").lower()
+    return (isinstance(left, dict) and isinstance(right, dict)
+            and str(left.get("type") or "").lower() == str(right.get("type") or "").lower() == "microsoft"
+            and bool(key(left)) and key(left) == key(right))
+
+
+def _save_validated_session(original: dict, fresh: dict) -> tuple[dict, dict]:
+    # Validation/refresh can take minutes. Never save the pre-request settings snapshot.
+    from ml2.session import SessionError
+    with _edit_settings() as latest:
+        current = active_account(latest)
+        if (not _same_microsoft_account(original, current)
+                or current.get("refresh_token") != original.get("refresh_token")
+                or current.get("access_token") != original.get("access_token")):
+            raise SessionError("验证期间登录账户已更改，请重试。", "AUTH-CHANGED")
+        # Merge only fields established by the session service, not stale local preferences.
+        for key in ("name", "uuid", "type", "access_token", "refresh_token", "expiresAt", "ts",
+                    "xuid", "ownsGame", "msClientId"):
+            if key in fresh and not (key == "name" and current.get("name") != original.get("name")):
+                current[key] = fresh[key]
+        latest["active"] = _acc_key(current)
+        latest["player"] = current["name"]
+    return latest, current
 
 
 def _mc_refresh_session(st: dict, acc: dict) -> str:
@@ -401,23 +502,15 @@ def _mc_refresh_session(st: dict, acc: dict) -> str:
             return ""
         from ml2 import session
         fresh = session.from_msa(tok, cid, acc)
-        acc.update(fresh)
-        token = acc["access_token"]
-        accounts = st.get("accounts")
-        if isinstance(accounts, list):
-            for i, row in enumerate(accounts):
-                if isinstance(row, dict) and _acc_key(row) == _acc_key(acc):
-                    accounts[i] = acc
-                    break
-            st["accounts"] = accounts
-        save_settings(st)
-        return token
+        _, current = _save_validated_session(acc, fresh)
+        acc.update(current)
+        return current["access_token"]
     except Exception:
         return ""
 
 
 _MC_AUTH_DEAD = False
-_MC_PROBE_DONE = False
+_MC_PROBE_KEY = None
 
 
 def _mc_login_message() -> str:
@@ -432,7 +525,7 @@ def _mc_login_payload() -> dict:
     return {"ok": False, "needLogin": True, "message": _mc_not_logged_message()}
 
 
-def _mc_probe_alive(token: str):
+def _mc_probe_alive(token: str, expected_uuid: str = ""):
     """问一次 profile 判断令牌是否还有效：True 有效 / False 明确失效 / None 网络原因说不准。"""
     if not token:
         return False
@@ -443,8 +536,8 @@ def _mc_probe_alive(token: str):
                                  headers={"Authorization": f"Bearer {token}"})
     try:
         with urllib.request.urlopen(req, timeout=8) as resp:
-            resp.read(1)
-        return True
+            profile = json.load(resp)
+        return bool(expected_uuid) and str(profile.get("id") or "").replace("-", "").lower() == expected_uuid.replace("-", "").lower()
     except urllib.error.HTTPError as exc:
         if exc.code == 401:
             return False
@@ -454,7 +547,7 @@ def _mc_probe_alive(token: str):
 
 
 def _mc_access_token() -> str:
-    global _MC_AUTH_DEAD, _MC_PROBE_DONE
+    global _MC_AUTH_DEAD, _MC_PROBE_KEY
     st = load_settings()
     acc = active_account(st)
     if not acc:
@@ -472,17 +565,24 @@ def _mc_access_token() -> str:
         fresh = _mc_refresh_session(st, acc)
         if fresh:
             token = fresh
-    if _MC_PROBE_DONE:
-        return "" if _MC_AUTH_DEAD else token
-    _MC_PROBE_DONE = True
-    alive = _mc_probe_alive(token)
+    expected = str(acc.get("uuid") or "")
+
+    def current_token(value):
+        current = active_account(load_settings())
+        return value if _same_microsoft_account(current, acc) and current.get("access_token") == value else ""
+
+    if _MC_PROBE_KEY == (token, expected):
+        return "" if _MC_AUTH_DEAD else current_token(token)
+    _MC_PROBE_KEY, _MC_AUTH_DEAD = (token, expected), False
+    alive = _mc_probe_alive(token, expected)
     if alive is False:
         fresh = _mc_refresh_session(load_settings(), acc)
-        if fresh and _mc_probe_alive(fresh) is not False:
-            return fresh
+        if fresh and _mc_probe_alive(fresh, expected) is not False:
+            _MC_PROBE_KEY = (fresh, expected)
+            return current_token(fresh)
         _MC_AUTH_DEAD = True
         return ""
-    return token
+    return current_token(token)
 
 
 def _remember_skin_variant(uuid: str, variant: str) -> None:
@@ -492,15 +592,11 @@ def _remember_skin_variant(uuid: str, variant: str) -> None:
     if not key or value not in ("slim", "classic"):
         return
     try:
-        st = load_settings()
-        changed = False
-        for item in st.get("accounts") or []:
-            if isinstance(item, dict) and str(item.get("uuid") or "") == key:
-                if str(item.get("skinVariant") or "") != value:
-                    item["skinVariant"] = value
-                    changed = True
-        if changed:
-            save_settings(st)
+        with _edit_settings() as st:
+            for item in st.get("accounts") or []:
+                if isinstance(item, dict) and str(item.get("uuid") or "") == key:
+                    if str(item.get("skinVariant") or "") != value:
+                        item["skinVariant"] = value
     except Exception:
         pass
 
@@ -527,8 +623,8 @@ def mc_profile() -> dict:
         if exc.code == 401:
             # 401 说明服务端不认这个令牌：强刷一次再试，别把过期令牌的错直接甩给用户
             acc = active_account(load_settings())
-            fresh = _mc_refresh_session(load_settings(), acc) if acc else ""
-            if fresh and _mc_probe_alive(fresh) is not False:
+            fresh = _mc_refresh_session(load_settings(), acc) if acc.get("access_token") == token else ""
+            if fresh and _mc_probe_alive(fresh, str(acc.get("uuid") or "")) is not False:
                 token = fresh
                 try:
                     data = call(token, "GET", "https://api.minecraftservices.com/minecraft/profile")
@@ -640,21 +736,16 @@ def mc_rename(new_name: str, check_only: bool = False) -> dict:
 
     # 本地账户缓存同步改名，避免侧栏/首页继续显示旧名。
     try:
-        st = load_settings()
-        accounts = st.get("accounts")
-        if isinstance(accounts, list):
-            changed = False
-            for acc in accounts:
-                if isinstance(acc, dict) and str(acc.get("type") or "").lower() == "microsoft":
-                    if str(acc.get("uuid") or "").replace("-", "").lower() == str(profile.get("id") or "").replace("-", "").lower():
-                        acc["name"] = name
-                        changed = True
-            if changed:
-                st["player"] = name
-                active = str(st.get("active") or "")
-                if "|" in active:
-                    st["active"] = active.split("|", 1)[0] + "|" + name
-                save_settings(st)
+        with _edit_settings() as st:
+            active = active_account(st)
+            account_uuid = str(profile.get("id") or "").replace("-", "").lower()
+            for acc in st.get("accounts") or []:
+                if (account_uuid and isinstance(acc, dict) and str(acc.get("type") or "").lower() == "microsoft"
+                        and str(acc.get("uuid") or "").replace("-", "").lower() == account_uuid):
+                    acc["name"] = name
+                    if acc is active:
+                        st["player"] = name
+                        st["active"] = _acc_key(acc)
     except Exception:
         pass
 
@@ -1402,59 +1493,60 @@ def _local_skins_dir() -> Path:
 
 
 def set_local_skin(key: str, src: str) -> dict:
-    st = load_settings()
-    acc = _find_account(st, key)
-    if acc is None:
-        return {"ok": False, "message": "找不到这个账户。"}
-    if str(acc.get("type") or "") != "offline":
-        return {"ok": False, "message": "本地皮肤只用于离线账户。"}
-    file_path = Path(str(src or ""))
-    if not file_path.is_file():
-        return {"ok": False, "message": "找不到要使用的皮肤文件。"}
-    payload = file_path.read_bytes()
-    if not payload.startswith(b"\x89PNG\r\n\x1a\n") or len(payload) < 24 or payload[12:16] != b"IHDR":
-        return {"ok": False, "message": "皮肤必须是 PNG 文件。"}
-    width = int.from_bytes(payload[16:20], "big")
-    height = int.from_bytes(payload[20:24], "big")
-    if (width, height) not in ((64, 64), (64, 32)):
-        return {"ok": False, "message": "皮肤尺寸应为 64×64 或 64×32。"}
-    uuid = str(acc.get("uuid") or "").replace("-", "").lower()
-    name = re.sub(r"[^A-Za-z0-9_.-]", "_", uuid or str(acc.get("name") or "skin"))
-    out = _local_skins_dir() / f"{name}.png"
-    tmp = out.with_suffix(".tmp")
-    tmp.write_bytes(payload)
-    os.replace(tmp, out)
-    acc["skinPath"] = str(out)
-    save_settings(st)
+    with _edit_settings() as st:
+        acc = _find_account(st, key)
+        if acc is None:
+            return {"ok": False, "message": "找不到这个账户。"}
+        if str(acc.get("type") or "") != "offline":
+            return {"ok": False, "message": "本地皮肤只用于离线账户。"}
+        file_path = Path(str(src or ""))
+        if not file_path.is_file():
+            return {"ok": False, "message": "找不到要使用的皮肤文件。"}
+        payload = file_path.read_bytes()
+        if not payload.startswith(b"\x89PNG\r\n\x1a\n") or len(payload) < 24 or payload[12:16] != b"IHDR":
+            return {"ok": False, "message": "皮肤必须是 PNG 文件。"}
+        width = int.from_bytes(payload[16:20], "big")
+        height = int.from_bytes(payload[20:24], "big")
+        if (width, height) not in ((64, 64), (64, 32)):
+            return {"ok": False, "message": "皮肤尺寸应为 64×64 或 64×32。"}
+        uuid = str(acc.get("uuid") or "").replace("-", "").lower()
+        name = re.sub(r"[^A-Za-z0-9_.-]", "_", uuid or str(acc.get("name") or "skin"))
+        out = _local_skins_dir() / f"{name}.png"
+        tmp = out.with_suffix(".tmp")
+        tmp.write_bytes(payload)
+        os.replace(tmp, out)
+        acc["skinPath"] = str(out)
     return {"ok": True, "message": "已应用本地皮肤", "skinPath": str(out)}
 
 
 def clear_local_skin(key: str) -> dict:
-    st = load_settings()
-    acc = _find_account(st, key)
-    if acc is None:
-        return {"ok": False, "message": "找不到这个账户。"}
-    old = str(acc.pop("skinPath", "") or "")
-    save_settings(st)
-    try:
-        path = Path(old)
-        if path.is_file() and path.parent == _local_skins_dir():
-            path.unlink()
-    except Exception:
-        pass
+    with _edit_settings() as st:
+        acc = _find_account(st, key)
+        if acc is None:
+            return {"ok": False, "message": "找不到这个账户。"}
+        old = str(acc.pop("skinPath", "") or "")
+    # Cache files may be shared by same-UUID offline entries. Reload under the lock
+    # before cleanup so a concurrent set cannot lose its newly chosen skin.
+    with _edit_settings() as st:
+        if not any(isinstance(a, dict) and a.get("skinPath") == old for a in st.get("accounts") or []):
+            try:
+                path = Path(old)
+                if path.is_file() and path.parent == _local_skins_dir():
+                    path.unlink()
+            except Exception:
+                pass
     return {"ok": True, "message": "已移除本地皮肤"}
 
 
 def set_local_skin_variant(key: str, variant: str) -> dict:
-    st = load_settings()
-    acc = _find_account(st, key)
-    if acc is None:
-        return {"ok": False, "message": "找不到这个账户。"}
-    if str(acc.get("type") or "") != "offline":
-        return {"ok": False, "message": "本地模型只用于离线账户。"}
-    want = "slim" if str(variant or "").lower() == "slim" else "classic"
-    acc["skinVariant"] = want
-    save_settings(st)
+    with _edit_settings() as st:
+        acc = _find_account(st, key)
+        if acc is None:
+            return {"ok": False, "message": "找不到这个账户。"}
+        if str(acc.get("type") or "") != "offline":
+            return {"ok": False, "message": "本地模型只用于离线账户。"}
+        want = "slim" if str(variant or "").lower() == "slim" else "classic"
+        acc["skinVariant"] = want
     return {"ok": True, "message": "已切换为纤细模型" if want == "slim" else "已切换为经典模型"}
 
 
@@ -1462,69 +1554,71 @@ def delete_account(key: str) -> dict:
     key = str(key or "").strip()
     if not key:
         return {"ok": False, "message": "没有指定账户。"}
-    st = load_settings()
-    accounts = st.get("accounts")
-    if not isinstance(accounts, list):
-        return {"ok": False, "message": "没有账户列表。"}
-    acc = active_account(st)
-    target = next((a for a in accounts if isinstance(a, dict)
-                   and f"{a.get('uuid') or ''}|{a.get('name') or ''}" == key), None)
-    if target is None:
-        return {"ok": False, "message": "找不到这个账户。"}
-    was_active = acc is not None and target is acc
-    accounts = [a for a in accounts if a is not target]
-    st["accounts"] = accounts
-    note = ""
-    if was_active:
-        # 删掉的是当前账户：自动改用列表里的第一位；一个都不剩就回到「未登录」。
-        nxt = next((a for a in accounts if isinstance(a, dict)), None)
-        if nxt is not None:
-            st["active"] = _acc_key(nxt)
-            st["player"] = str(nxt.get("name") or "Player")
-            note = f"，已切换到 {nxt.get('name') or ''}".rstrip()
-        else:
-            st["active"] = ""
-            st["activePinned"] = False
-            note = "，当前未登录"
-    save_settings(st)
+    with _edit_settings() as st:
+        accounts = st.get("accounts")
+        if not isinstance(accounts, list):
+            return {"ok": False, "message": "没有账户列表。"}
+        acc = active_account(st)
+        target = next((a for a in accounts if isinstance(a, dict)
+                       and f"{a.get('uuid') or ''}|{a.get('name') or ''}" == key), None)
+        if target is None:
+            return {"ok": False, "message": "找不到这个账户。"}
+        was_active = acc is not None and target is acc
+        accounts = [a for a in accounts if a is not target]
+        st["accounts"] = accounts
+        note = ""
+        if was_active:
+            # 删掉的是当前账户：自动改用列表里的第一位；一个都不剩就回到「未登录」。
+            nxt = next((a for a in accounts if isinstance(a, dict)), None)
+            if nxt is not None:
+                st["active"] = _acc_key(nxt)
+                st["player"] = str(nxt.get("name") or "Player")
+                note = f"，已切换到 {nxt.get('name') or ''}".rstrip()
+            else:
+                st["active"] = ""
+                st["activePinned"] = False
+                note = "，当前未登录"
     return {"ok": True, "message": (f"已删除账户 {target.get('name') or ''}".strip() + note)}
 
 
 def reorder_accounts(order: str) -> dict:
     """按给定顺序（用 ; 分隔的账户 key）重排账户列表；没提到的账户保持原相对顺序排在后面。"""
     keys = [k for k in str(order or "").split(";") if k]
-    st = load_settings()
-    accounts = st.get("accounts")
-    if not isinstance(accounts, list) or not keys:
-        return {"ok": False, "message": "没有可排序的账户。"}
-    by_key = {_acc_key(a): a for a in accounts if isinstance(a, dict)}
-    ordered = [by_key[k] for k in keys if k in by_key]
-    rest = [a for a in accounts if not (isinstance(a, dict) and _acc_key(a) in keys)]
-    st["accounts"] = ordered + rest
-    save_settings(st)
+    with _edit_settings() as st:
+        accounts = st.get("accounts")
+        if not isinstance(accounts, list) or not keys:
+            return {"ok": False, "message": "没有可排序的账户。"}
+        rank = {key: i for i, key in enumerate(dict.fromkeys(keys))}
+        # Duplicate offline account keys can exist; a reorder must not collapse
+        # them or duplicate credentials even if the UI sends a key twice.
+        st["accounts"] = sorted(accounts, key=lambda a: rank.get(_acc_key(a), len(rank))
+                                if isinstance(a, dict) else len(rank))
     return {"ok": True, "message": "已调整账户顺序"}
 
 
 def use_account(key: str) -> dict:
-    st = load_settings()
-    accounts = st.get("accounts")
-    if not isinstance(accounts, list):
-        accounts = []
-    target = next((a for a in accounts if isinstance(a, dict)
-                   and _acc_key(a) == key), None)
-    if target is None:
-        return {"ok": False, "message": "账户不存在"}
-    st["active"] = key
-    st["activePinned"] = True
-    st["player"] = str(target.get("name") or "Player")
-    save_settings(st)
+    with _edit_settings() as st:
+        accounts = st.get("accounts")
+        if not isinstance(accounts, list):
+            accounts = []
+        target = next((a for a in accounts if isinstance(a, dict)
+                       and _acc_key(a) == key), None)
+        if target is None:
+            return {"ok": False, "message": "账户不存在"}
+        st["active"] = key
+        st["activePinned"] = True
+        st["player"] = str(target.get("name") or "Player")
     return {"ok": True, "message": f"已切换到 {target.get('name')}",
             "active": key}
 
 
 def instance_launch_settings(vid: str) -> dict:
+    from ml2 import isolation
     st = load_settings()
     root = game_dir(st)
+    if _version_dir(st, vid) is None:
+        return {"ok": False, "message": "找不到这个实例。"}
+    fixed = isolation.is_horizon(root, vid)
     rec = instance_record(st, vid, root)
     profile = resolve_launch_profile(st, vid, root)
     local = resolve_launch_profile(st, vid, root, use_global=False)
@@ -1543,11 +1637,32 @@ def instance_launch_settings(vid: str) -> dict:
         "globalJvm": defaults.jvm,
         "jvmAuto": local.jvm_auto,
         "globalJvmAuto": defaults.jvm_auto,
-        "isolation": str(rec.get("isolation") or "follow"),
+        "isolation": "on" if fixed else str(rec.get("isolation") or "follow"),
+        "isolationFixed": fixed,
         "isolationDefault": str(st.get("isolationDefault") or "auto"),
-        "isolated": bool(__import__("ml2.isolation", fromlist=["x"]).effective_isolated(root, vid)),
+        "isolated": fixed or isolation.effective_isolated(root, vid),
     }
 
+def _root_mutation(fn):
+    # UI commands are separate Python processes. Keep conflicting launches,
+    # instance migrations, and renames from passing each other's preflight.
+    @wraps(fn)
+    def guarded(*args, **kwargs):
+        root = game_dir(load_settings())
+        key = hashlib.sha256(root_key(root).encode("utf-8")).hexdigest()
+        try:
+            with lock_file(settings_path().parent / "locks" / (key + ".lock"), timeout=0):
+                token = _OPERATION_ROOT.set(root)
+                try:
+                    return fn(*args, **kwargs)
+                finally:
+                    _OPERATION_ROOT.reset(token)
+        except BusyError as exc:
+            return {"ok": False, "message": str(exc)}
+    return guarded
+
+
+@_root_mutation
 def set_instance_launch_settings(vid: str, data: dict) -> dict:
     if not vid:
         return {"ok": False, "message": "缺少实例 id"}
@@ -1555,6 +1670,8 @@ def set_instance_launch_settings(vid: str, data: dict) -> dict:
         return {"ok": False, "message": "缺少启动设置来源"}
     st = load_settings()
     root = game_dir(st)
+    if _version_dir(st, vid) is None:
+        return {"ok": False, "message": "找不到这个实例。"}
     per = st.get("perInstance") if isinstance(st.get("perInstance"), dict) else {}
     rec = instance_record(st, vid, root)
     java_path = str(data.get("javaPath") or "").strip()
@@ -1564,18 +1681,18 @@ def set_instance_launch_settings(vid: str, data: dict) -> dict:
     jvm_auto = data.get("jvmAuto")
     jvm_auto = True if jvm_auto is None else bool(jvm_auto)
     from ml2 import isolation as _iso
-    previous_isolated = _iso.effective_isolated(root, vid)
     requested = str(data.get("isolation") or "follow").lower()
     if requested not in ("on", "off", "follow"):
         return {"ok": False, "message": "无效的版本隔离设置。"}
+    fixed = _iso.is_horizon(root, vid)
+    if fixed:
+        if requested == "off":
+            return {"ok": False, "message": "Horizon 固定使用实例目录，不能关闭版本隔离。"}
+        requested = "on"
+    previous_isolated = fixed or _iso.effective_isolated(root, vid)
     default = str(st.get("isolationDefault") or "auto").lower()
     next_isolated = (requested == "on") if requested != "follow" else (
         default == "on" if default in ("on", "off") else _iso.probe_isolated(root, vid))
-    if previous_isolated != next_isolated:
-        try:
-            _iso.migrate_content(root, vid, previous_isolated, next_isolated)
-        except Exception as exc:
-            return {"ok": False, "message": f"版本隔离迁移未完成，已保留原设置：{exc}"}
     save_instance_java(rec, root, java_path)
     rec.update({
         "useGlobal": use_global,
@@ -1584,11 +1701,19 @@ def set_instance_launch_settings(vid: str, data: dict) -> dict:
         "memOffset": 0,
         "jvm": jvm,
         "jvmAuto": jvm_auto,
-        "isolation": str(data.get("isolation") or "follow").lower(),
+        "isolation": requested,
     })
     per[instance_key(root, vid)] = rec
     st["perInstance"] = per
-    save_settings(st)
+    if previous_isolated != next_isolated:
+        if any(not row.get("root") or same_root(row["root"], root) for row in _prune_running()):
+            return {"ok": False, "message": "请先结束此目录下正在运行的游戏，再迁移共享数据。"}
+        try:
+            _iso.migrate_content(root, vid, previous_isolated, next_isolated, commit=lambda: save_settings(st))
+        except Exception as exc:
+            return {"ok": False, "message": f"版本隔离迁移未完成，未保存设置：{exc}"}
+    else:
+        save_settings(st)
     return {"ok": True, "message": f"已保存 {vid} 的启动设置",
             "mem": mem, "useGlobal": use_global, "javaPath": java_path, "jvm": jvm,
             "jvmAuto": jvm_auto}
@@ -1775,6 +1900,8 @@ def decode_json_arg(raw: str) -> dict:
 def game_dir(st: dict, *, use_override: bool = True) -> Path:
     # WinUI 多目录：调用方用 MEOW_MC_DIR 指定这次操作要落在哪个游戏目录，
     # 没设时保持旧行为（settings4.json 的 mcDir）。
+    if use_override and _OPERATION_ROOT.get() is not None:
+        return _OPERATION_ROOT.get()
     override = str(os.environ.get("MEOW_MC_DIR") or "").strip()
     if override and use_override:
         return Path(override)
@@ -1860,7 +1987,7 @@ def hide_version(vid: str) -> dict:
     vid = str(vid or "").strip()
     st = load_settings()
     mc = game_dir(st)
-    if not vid or not (mc / "versions" / vid).is_dir():
+    if _version_dir(st, vid) is None:
         return {"ok": False, "message": "找不到这个实例。"}
     selected = str(st.get("selected") or st.get("currentVersion") or "")
     if vid.casefold() == selected.casefold() and mc.resolve() == game_dir(st, use_override=False).resolve():
@@ -1878,10 +2005,10 @@ def unhide_version(vid: str, root: str = "") -> dict:
     vid = str(vid or "").strip()
     st = load_settings()
     hm = dict(hidden_map(st))
-    resolved = Path(root).resolve() if root else None
+    resolved = (Path(root) if root else game_dir(st)).resolve()
     remove = [key for key, rec in hm.items() if isinstance(rec, dict)
               and str(rec.get("id") or "").casefold() == vid.casefold()
-              and (resolved is None or not rec.get("root") or Path(rec["root"]).resolve() == resolved)]
+              and same_root(rec.get("root") or game_dir(st, use_override=False), resolved)]
     if not remove:
         return {"ok": False, "message": "没有这条隐藏记录。"}
     for key in remove:
@@ -1891,6 +2018,22 @@ def unhide_version(vid: str, root: str = "") -> dict:
     return {"ok": True, "message": f"已恢复 {vid}"}
 
 
+def _instance_entry_guard(fn):
+    """Revalidate the actual root/id, not the last UI scan or cached repair plan."""
+    @wraps(fn)
+    def guarded(vid, *args, **kwargs):
+        try:
+            instance_dir(game_dir(load_settings()), vid)
+        except NestedGameDirectoryError:
+            return {"ok": False, "clean": False, "errorCode": NESTED_GAME_DIR,
+                    "message": NESTED_GAME_DIR_HINT}
+        except (OSError, RuntimeError, ValueError) as exc:
+            return {"ok": False, "clean": False, "message": str(exc)}
+        return fn(vid, *args, **kwargs)
+    return guarded
+
+
+@_instance_entry_guard
 def select_version(vid: str) -> dict:
     """把 selected 写成指定实例，首页与版本页的「当前」都以此为准。"""
     vid = str(vid or "").strip()
@@ -1900,7 +2043,7 @@ def select_version(vid: str) -> dict:
     base = game_dir(st)
     if vid.casefold() in hidden_ids(st, base):
         return {"ok": False, "message": "请先在设置中恢复这个隐藏实例。"}
-    if not (base / "versions" / vid).is_dir():
+    if _version_dir(st, vid) is None:
         return {"ok": False, "message": f"找不到实例「{vid}」。"}
 
     # 从多目录列表里切换时，把当前游戏目录也落到这个实例所在的根目录，
@@ -1932,130 +2075,197 @@ def select_version(vid: str) -> dict:
 BAD_NAME_CHARS = re.compile(r'[\\/:*?"<>|]')
 
 
+def _private_install(path: Path) -> bool:
+    return path.name.startswith(".meow-vanilla-") and (path / ".meow-installing").is_file()
+
+
 def _version_dir(st: dict, vid: str) -> Path | None:
-    path = game_dir(st) / "versions" / str(vid or "").strip()
-    return path if path.is_dir() else None
+    try:
+        path = instance_dir(game_dir(st), vid)
+        return path if path.is_dir() and not _private_install(path) else None
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def _running_here(row: dict, vid: str, root: Path) -> bool:
+    # Root-less legacy entries cannot be attributed safely; conservatively
+    # block destructive mutations until that old process has exited.
+    return same_id(row.get("version", ""), vid) and (
+        not row.get("root") or same_root(row["root"], root))
+
+
+def _dependent_profile(src: Path) -> str:
+    for sibling in src.parent.iterdir():
+        if sibling == src or linked(sibling) or not sibling.is_dir() or contains_nested_game_dir(sibling):
+            continue
+        profile = sibling / (sibling.name + ".json")
+        if not regular_entry(profile):
+            continue
+        try:
+            data = json.loads(profile.read_text(encoding="utf-8-sig"))
+        except (ValueError, OSError):
+            continue
+        if not isinstance(data, dict) or str(data.get("meowLoader", "")).lower() == "horizon":
+            continue
+        if any(same_id(data.get(key, ""), src.name) for key in ("inheritsFrom", "jar")):
+            return sibling.name
+        if (same_id(data.get("clientVersion", ""), src.name)
+                and (data.get("inheritsFrom") or not (sibling / f"{sibling.name}.jar").is_file())):
+            return sibling.name
+    return ""
 
 
 def _rename_version_records(st: dict, old: str, new: str) -> None:
     """改名后把 settings4 里所有以旧 id 为键的记录搬到新 id，避免当前/游玩时间/实例设置丢失。"""
     if game_dir(st).resolve() == game_dir(st, use_override=False).resolve():
-        if str(st.get("selected") or "") == old:
+        if same_id(st.get("selected", ""), old):
             st["selected"] = new
-        if str(st.get("currentVersion") or "") == old:
+        if same_id(st.get("currentVersion", ""), old):
             st["currentVersion"] = new
-    for key in ("lastPlayed", "perInstance"):
-        table = st.get(key)
-        if isinstance(table, dict) and old in table:
-            table[new] = table.pop(old)
-    per = st.get("perInstance")
-    if isinstance(per, dict):
-        old_key, new_key = instance_key(game_dir(st), old), instance_key(game_dir(st), new)
-        if old_key in per:
-            per[new_key] = per.pop(old_key)
-    played = st.get("lastPlayed")
-    if isinstance(played, dict):
-        old_key, new_key = instance_key(game_dir(st), old), instance_key(game_dir(st), new)
-        if old_key in played:
-            played[new_key] = played.pop(old_key)
+    for field in ("lastPlayed", "perInstance"):
+        table = st.get(field)
+        if isinstance(table, dict):
+            key = instance_key(game_dir(st), old)
+            if key in table:
+                table[instance_key(game_dir(st), new)] = table.pop(key)
     hm = st.get("hiddenVersions")
     if isinstance(hm, dict):
-        root = str(game_dir(st))
-        old_key, new_key = f"{root}|{old}", f"{root}|{new}"
-        if old_key in hm:
-            rec = hm.pop(old_key)
-            if isinstance(rec, dict):
-                rec["id"] = new
-                rec["root"] = root
-            hm[new_key] = rec
+        for key, rec in list(hm.items()):
+            if (isinstance(rec, dict) and same_id(rec.get("id", ""), old)
+                    and same_root(rec.get("root") or game_dir(st, use_override=False), game_dir(st))):
+                hm.pop(key)
+                hm[f"{game_dir(st).resolve()}|{new}"] = {**rec, "id": new, "root": str(game_dir(st))}
 
 
+@_root_mutation
 def rename_version(old: str, new: str) -> dict:
     """改实例名：文件夹、同名 json、json 里的 id 一起改，并同步 settings4 的引用。"""
     old = str(old or "").strip()
     new = str(new or "").strip()
-    if not old:
-        return {"ok": False, "message": "没有指定要改名的实例。"}
-    if not new:
-        return {"ok": False, "message": "新名字不能为空。"}
-    if new == old:
-        return {"ok": True, "message": "名字没有变化。", "id": old}
-    if len(new) > 64:
-        return {"ok": False, "message": "名字太长，最多 64 个字符。"}
-    if BAD_NAME_CHARS.search(new) or new in (".", ".."):
-        return {"ok": False, "message": '名字里不能有 \\ / : * ? " < > |'}
+    if not valid_id(old) or not valid_id(new) or len(new) > 64:
+        return {"ok": False, "message": "实例名无效（最多 64 个字符，不能使用路径或 Windows 保留名）。"}
     st = load_settings()
     src = _version_dir(st, old)
     if src is None:
-        return {"ok": False, "message": f"找不到实例「{old}」。"}
-    if any(row.get("version") == old for row in _prune_running()):
+        return {"ok": False, "message": f"找不到可改名的实例「{old}」。"}
+    if old == new:
+        return {"ok": True, "id": old, "message": "名字没有变化。"}
+    if any(_running_here(row, old, game_dir(st)) for row in _prune_running()):
         return {"ok": False, "message": "这个实例正在运行，先结束游戏再改名。"}
     dest = src.with_name(new)
-    if dest.exists():
+    if os.path.lexists(dest):
         return {"ok": False, "message": f"已经有叫「{new}」的实例了。"}
-    old_json, new_json = src / f"{old}.json", src / f"{new}.json"
-    if not old_json.is_file():
-        old_json = next((p for p in src.glob("*.json") if p.is_file()), None)
+    old_json, old_jar = src / f"{old}.json", src / f"{old}.jar"
+    if not regular_entry(old_json) or linked(old_jar):
+        return {"ok": False, "message": "实例配置不存在或是链接，未更改。"}
+    if any(os.path.lexists(src / (new + ext)) for ext in (".json", ".jar")):
+        return {"ok": False, "message": "实例内已有目标同名文件，未覆盖。"}
+    stage_dir = None
+    undo = []
     try:
-        meta = {}
-        if old_json is not None:
-            with open(old_json, encoding="utf-8") as fp:
-                meta = json.load(fp)
-        os.rename(src, dest)
-        if old_json is not None:
-            moved = dest / old_json.name
-            if moved != dest / new_json.name:
-                os.rename(moved, dest / new_json.name)
-            if isinstance(meta, dict):
-                meta["id"] = new
-                with open(dest / new_json.name, "w", encoding="utf-8") as fp:
-                    json.dump(meta, fp, ensure_ascii=False, indent=2)
+        dep = _dependent_profile(src)
+        if dep:
+            return {"ok": False, "message": f"实例「{dep}」依赖此版本，不能改名。"}
+        meta = json.loads(old_json.read_text(encoding="utf-8-sig"))
+        if not isinstance(meta, dict):
+            raise ValueError("实例配置无效")
+        if not meta.get("inheritsFrom") and not meta.get("clientVersion"):
+            meta["clientVersion"] = str(meta.get("id") or old)
+        if meta.get("jar") == old:
+            meta["jar"] = new
+        meta["id"] = new
+        # Keep the exact original bytes and filenames until settings commit.
+        stage_dir = Path(tempfile.mkdtemp(prefix=".meow-rename-", dir=src.parent))
+        prepared, backup = stage_dir / "new.json", stage_dir / "original.json"
+        prepared.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+        def move(a, b):
+            a.rename(b)
+            undo.append((b, a))
+        move(old_json, backup)
+        move(prepared, src / f"{new}.json")
+        if old_jar.is_file():
+            move(old_jar, src / f"{new}.jar")
+        move(src, dest)
+        _rename_version_records(st, old, new)
+        save_settings(st)
     except Exception as exc:
-        if dest.is_dir() and not src.exists():
-            try:
-                os.rename(dest, src)
-            except Exception:
-                pass
+        try:
+            for a, b in reversed(undo):
+                a.rename(b)
+        except OSError as rollback:
+            return {"ok": False, "message": f"改名失败：{exc}；还原失败：{rollback}。保留备份：{stage_dir}"}
+        if stage_dir is not None:
+            shutil.rmtree(stage_dir, ignore_errors=True)
         return {"ok": False, "message": f"改名失败：{exc}"}
-    _rename_version_records(st, old, new)
-    save_settings(st)
+    shutil.rmtree(stage_dir, ignore_errors=True)
     return {"ok": True, "message": f"已改名为 {new}", "id": new}
 
 
+@_root_mutation
 def delete_version(vid: str) -> dict:
     """归档实例到用户的回收目录，归档当前实例时清除该目录下的旧选择。"""
     vid = str(vid or "").strip()
-    if not vid or BAD_NAME_CHARS.search(vid) or vid in (".", ".."):
+    if not valid_id(vid):
         return {"ok": False, "message": "实例名无效。"}
     st = load_settings()
     src = _version_dir(st, vid)
     if src is None:
         return {"ok": False, "message": f"找不到实例「{vid}」。"}
-    if any(row.get("version") == vid for row in _prune_running()):
+    if any(_running_here(row, vid, game_dir(st)) for row in _prune_running()):
         return {"ok": False, "message": "这个实例正在运行，先结束游戏再归档。"}
 
     root = game_dir(st)
     current_root = game_dir(st, use_override=False)
-    selected = str(st.get("selected") or st.get("currentVersion") or "")
-    clear_selection = root.resolve() == current_root.resolve() and selected.casefold() == vid.casefold()
+    archived = {"id": vid, "root": str(root), "records": {}}
+    if same_root(root, current_root):
+        for field in ("selected", "currentVersion"):
+            if same_id(st.get(field, ""), vid):
+                archived["records"][field] = st.pop(field)
+    for field in ("lastPlayed", "perInstance"):
+        table = st.get(field)
+        key = instance_key(root, vid)
+        if isinstance(table, dict) and key in table:
+            archived["records"][field] = {key: table.pop(key)}
+    hm = st.get("hiddenVersions")
+    if isinstance(hm, dict):
+        for key, rec in list(hm.items()):
+            if (isinstance(rec, dict) and same_id(rec.get("id", ""), vid)
+                    and same_root(rec.get("root") or current_root, root)):
+                archived["records"].setdefault("hiddenVersions", {})[key] = hm.pop(key)
+
     archive_dir = settings_path().parent / "trash"
     dest = archive_dir / f"{time.strftime('%Y%m%d-%H%M%S')}-{time.time_ns() % 1_000_000_000:09d}-{vid}"
+    metadata_path = dest.with_name(dest.name + ".settings.json")
+    moved = wrote_metadata = False
     try:
+        dep = _dependent_profile(src)
+        if dep:
+            return {"ok": False, "message": f"实例「{dep}」依赖此版本，不能归档。"}
         archive_dir.mkdir(parents=True, exist_ok=True)
+        if os.path.lexists(dest) or os.path.lexists(metadata_path):
+            raise FileExistsError("归档目标已存在")
         shutil.move(str(src), str(dest))
-        if clear_selection:
-            st.pop("selected", None)
-            st.pop("currentVersion", None)
-            try:
-                save_settings(st)
-            except Exception:
-                shutil.move(str(dest), str(src))
-                raise
+        moved = True
+        # Save only this instance's metadata next to the archived directory.
+        # A subsequent install with the same name must start with fresh state.
+        atomic_json(metadata_path, archived)
+        wrote_metadata = True
+        save_settings(st)
     except Exception as exc:
+        if moved:
+            try:
+                if os.path.lexists(src):
+                    raise FileExistsError(f"原目录已有内容：{src}")
+                shutil.move(str(dest), str(src))
+                if wrote_metadata:
+                    metadata_path.unlink()
+            except OSError as rollback:
+                return {"ok": False, "message": f"归档失败：{exc}；还原失败：{rollback}。归档位置 {dest}"}
         return {"ok": False, "message": f"归档失败：{exc}"}
     return {"ok": True, "message": f"已将 {vid} 移到回收目录", "trash": str(dest)}
 
 
+@_root_mutation
 def change_version(vid: str, new_mc: str, loader_version: str = "", emit=None) -> dict:
     """实例「修改版本」：把实例指向另一个 MC 版本，保留存档 / Mod / 设置，加载器种类不变。
     只支持原版 / Fabric / Quilt；Forge / NeoForge 的安装器会生成绑定自身 id 的补丁文件，不能换 id 复用。
@@ -2065,15 +2275,20 @@ def change_version(vid: str, new_mc: str, loader_version: str = "", emit=None) -
     loader_version = str(loader_version or "").strip()
     if not vid:
         return {"ok": False, "message": "没有指定实例。"}
-    if not new_mc or BAD_NAME_CHARS.search(new_mc):
+    if not valid_id(new_mc):
         return {"ok": False, "message": "目标 Minecraft 版本不合法。"}
     st = load_settings()
     src = _version_dir(st, vid)
     if src is None:
         return {"ok": False, "message": f"找不到实例「{vid}」。"}
-    if any(row.get("version") == vid for row in _prune_running()):
+    if any(_running_here(row, vid, game_dir(st)) for row in _prune_running()):
         return {"ok": False, "message": "这个实例正在运行，先结束游戏再修改版本。"}
     json_path = src / f"{vid}.json"
+    if not regular_entry(json_path) or linked(src / f"{vid}.jar"):
+        return {"ok": False, "message": "实例配置不存在或是链接，未更改。"}
+    dep = _dependent_profile(src)
+    if dep:
+        return {"ok": False, "message": f"实例「{dep}」依赖此版本，不能修改。"}
     try:
         with open(json_path, encoding="utf-8") as fp:
             meta = json.load(fp)
@@ -2081,9 +2296,9 @@ def change_version(vid: str, new_mc: str, loader_version: str = "", emit=None) -
         return {"ok": False, "message": f"读不到实例的版本文件：{exc}"}
     loader, _lv = _loader_of(meta)
     kind = loader.lower() if loader else "vanilla"
-    if kind in ("forge", "neoforge"):
+    if kind not in ("vanilla", "fabric", "quilt"):
         return {"ok": False, "message":
-                f"{loader} 实例暂不支持直接修改版本：它的安装器会生成绑定自身 id 的补丁文件，换版本需要重新安装。"
+                f"{loader} 实例暂不支持直接修改版本。"
                 "请新建一个目标版本的实例，再把存档和 Mod 拷过去。"}
     if new_mc == vid:
         return {"ok": False, "message": "实例名和目标版本同名，请先给实例改个名再修改版本。"}
@@ -2094,34 +2309,62 @@ def change_version(vid: str, new_mc: str, loader_version: str = "", emit=None) -
     vroot = src.parent
     pre = {p.name for p in vroot.iterdir() if p.is_dir()}
     bdir = (Path(os.environ.get("APPDATA") or str(Path.home())) / "MeowLauncher" / "version-backups"
-            / f"{time.strftime('%Y%m%d-%H%M%S')}-{vid}")
-    bdir.mkdir(parents=True, exist_ok=True)
+            / f"{time.strftime('%Y%m%d-%H%M%S')}-{time.time_ns()}-{vid}")
     jar_path = src / f"{vid}.jar"
-    shutil.copy2(json_path, bdir / json_path.name)
-    if jar_path.is_file():
-        shutil.copy2(jar_path, bdir / jar_path.name)
+    try:
+        target_dir = instance_dir(game_dir(st), new_mc)
+        bdir.mkdir(parents=True, exist_ok=False)
+        shutil.copy2(json_path, bdir / json_path.name)
+        if jar_path.is_file():
+            shutil.copy2(jar_path, bdir / jar_path.name)
+    except (OSError, ValueError) as exc:
+        return {"ok": False, "message": f"准备备份或目标目录失败，原实例未更改：{exc}"}
 
     def restore() -> None:
         shutil.copy2(bdir / json_path.name, json_path)
         if (bdir / jar_path.name).is_file():
             shutil.copy2(bdir / jar_path.name, jar_path)
+        elif jar_path.is_file():
+            jar_path.unlink()
 
     part_json = src / f"{vid}.json.part"
     part_jar = src / f"{vid}.jar.part"
+    if any(os.path.lexists(p) for p in (part_json, part_jar)):
+        return {"ok": False, "message": "存在未完成的实例修改文件，未覆盖。"}
     result_id = ""
     try:
-        res = install_version(new_mc, kind, loader_version, emit)
+        # Reuse an already installed vanilla when possible, never replace it.
+        # Otherwise install under a unique name, not a user's loader instance.
+        reuse = (kind == "vanilla" and regular_entry(target_dir / f"{new_mc}.json")
+                 and regular_entry(target_dir / f"{new_mc}.jar"))
+        if reuse:
+            target_meta = json.loads((target_dir / f"{new_mc}.json").read_text(encoding="utf-8-sig"))
+            reuse = (isinstance(target_meta, dict) and target_meta.get("id") == new_mc
+                     and not target_meta.get("inheritsFrom") and not _loader_of(target_meta)[0])
+        if reuse:
+            res = {"ok": True, "version": new_mc}
+        else:
+            import uuid
+            res = install_version(new_mc, kind, loader_version, emit, custom_name="meow-change-" + uuid.uuid4().hex)
         result_id = str(res.get("version") or "")
-        tmp_dir = vroot / result_id
-        with open(tmp_dir / f"{result_id}.json", encoding="utf-8") as fp:
-            new_meta = json.load(fp)
+        if not res.get("ok") or not valid_id(result_id) or same_id(result_id, vid):
+            raise ValueError(res.get("message") or "安装器未生成独立的目标版本")
+        from ml2.core import Version
+        source = Version(game_dir(st), result_id)
+        new_meta = dict(source.raw)
+        # Flattened Fabric/Quilt installations often borrow the vanilla jar
+        # without declaring a parent. Use exactly the jar the prepared profile
+        # would launch, not an assumed <temporary-id>.jar.
+        source_jar = source.client_jar()
+        if not regular_entry(source_jar):
+            raise ValueError("缺少目标版本的客户端 jar")
+        needs_jar = not new_meta.get("inheritsFrom") or source_jar.parent == source.dir
         new_meta["id"] = vid
-        needs_jar = not new_meta.get("inheritsFrom")
         if needs_jar:
-            # 原版实例没有 inheritsFrom，scan_versions 靠 clientVersion 认版本；不写的话界面会把实例名当版本。
             new_meta["clientVersion"] = new_mc
-        if needs_jar:
-            shutil.copy2(tmp_dir / f"{result_id}.jar", part_jar)
+            if "jar" in new_meta or new_meta.get("inheritsFrom"):
+                new_meta["jar"] = vid
+            shutil.copy2(source_jar, part_jar)
         with open(part_json, "w", encoding="utf-8") as fp:
             json.dump(new_meta, fp, ensure_ascii=False, indent=2)
         if needs_jar:
@@ -2183,23 +2426,35 @@ def list_hidden() -> dict:
     return {"ok": True, "versions": rows}
 
 
-def scan_versions(gdir: Path, st: dict) -> list[dict]:
+def scan_versions(gdir: Path, st: dict, *, diagnostics: bool = False) -> list[dict]:
     out: list[dict] = []
     vdir = gdir / "versions"
-    if not vdir.is_dir():
+    if linked(vdir) or not vdir.is_dir():
         return out
     last_map = st.get("lastPlayed") if isinstance(st.get("lastPlayed"), dict) else {}
     hidden = hidden_ids(st, gdir)
     for child in vdir.iterdir():
-        if not child.is_dir():
-            continue
-        jar = child / (child.name + ".json")
-        if not jar.is_file():
+        if not valid_id(child.name) or linked(child) or not child.is_dir() or _private_install(child):
             continue
         try:
-            with open(jar, encoding="utf-8") as f:
+            nested = contains_nested_game_dir(child)
+        except OSError:
+            continue  # unreadable child must not hide its healthy siblings
+        if nested:
+            if diagnostics:
+                out.append({"id": child.name, "root": str(gdir), "path": str(child),
+                            "valid": False, "invalidReason": NESTED_GAME_DIR,
+                            "hidden": child.name.casefold() in hidden, "mtime": 0, "lastPlayed": 0})
+            continue
+        jar = child / (child.name + ".json")
+        if not regular_entry(jar):
+            continue
+        try:
+            with open(jar, encoding="utf-8-sig") as f:
                 meta = json.load(f)
-        except Exception:
+            if not isinstance(meta, dict):
+                continue
+        except (OSError, ValueError, RecursionError):
             continue
         loader, loader_version = _loader_of(meta)
         pack = meta.get("meowlauncher") or {}
@@ -2212,7 +2467,8 @@ def scan_versions(gdir: Path, st: dict) -> list[dict]:
                 loader, loader_version = pack_loader, str(pack.get("loaderVersion") or "")
         try:
             from ml2 import isolation as _iso_m
-            mods_dir = _iso_m.mods_dir_for(gdir, child.name)
+            isolated = _iso_m.effective_isolated(gdir, child.name, profile=meta)
+            mods_dir = (child if isolated else gdir) / "mods"
         except Exception:
             mods_dir = child / "mods"
         mods = len([x for x in mods_dir.iterdir() if x.suffix.lower() == ".jar"]) if mods_dir.is_dir() else 0
@@ -2234,7 +2490,7 @@ def scan_versions(gdir: Path, st: dict) -> list[dict]:
             "mods": mods,
             "hasMods": mods_dir.is_dir(),
             "mtime": int(jar.stat().st_mtime * 1000),
-            "lastPlayed": int(last_map.get(instance_key(gdir, child.name), last_map.get(child.name)) or 0),
+            "lastPlayed": int(last_map.get(instance_key(gdir, child.name)) or 0),
             "valid": True,
             "hidden": child.name.casefold() in hidden,
         })
@@ -2419,7 +2675,7 @@ def _shot_covers(files: list[Path], versions: list[dict], last_map: dict) -> dic
         vid = str(item.get("id") or "")
         if not vid or not item.get("valid", True) or item.get("hidden"):
             continue
-        window = _shot_window(vid, last_map, now)
+        window = _shot_window(instance_key(Path(item["root"]), vid) if item.get("root") else vid, last_map, now)
         if window is None:
             continue
         key = (round(window[0], 3), round(window[1], 3))
@@ -2930,10 +3186,12 @@ def _skin_head(skin_path: str) -> str:
 
 def make_snapshot(with_status: bool = False) -> dict:
     """本机数据优先：默认只带缓存里的服务状态，绝不因为外网探测拖慢首屏。"""
-    st = load_settings()
+    # Distinguish a real sign-out from a temporarily unreadable store. WinUI
+    # retains its last full snapshot on a failed read instead of guessing.
+    st = load_settings(strict=True)
     gdir = game_dir(st)
-    versions = scan_versions(gdir, st)
-    seen = {os.path.normcase(os.path.abspath(gdir))}
+    rows = scan_versions(gdir, st, diagnostics=True)
+    seen = {root_key(gdir)}
     try:
         configured_dirs = json.loads(os.environ.get("MEOW_MC_DIRS") or "null")
     except ValueError:
@@ -2942,17 +3200,25 @@ def make_snapshot(with_status: bool = False) -> dict:
         configured_dirs = st.get("mcDirs") or []
     for candidate in configured_dirs:
         other = Path(str(candidate))
-        key = os.path.normcase(os.path.abspath(other))
-        if key in seen or not other.is_dir():
-            continue
-        seen.add(key)
         try:
-            versions.extend(scan_versions(other, st))
-        except OSError:
+            key = root_key(other)
+            if key in seen or not other.is_dir():
+                continue
+            seen.add(key)
+            rows.extend(scan_versions(other, st, diagnostics=True))
+        except (OSError, RuntimeError, ValueError):
             continue
+    versions = [v for v in rows if v["valid"]]
+    invalid = [v for v in rows if not v["valid"]]
     selected = str(st.get("selected") or st.get("currentVersion") or "")
-    usable = [v for v in versions if v["valid"] and not v["hidden"]]
-    current = next((v for v in usable if v["id"] == selected and os.path.normcase(v["root"]) == os.path.normcase(str(gdir))), usable[0] if usable else None)
+    selected_root = game_dir(st, use_override=False) if st.get("mcDir") else gdir
+    def is_selected(v):
+        return same_id(v["id"], selected) and same_root(v["root"], selected_root)
+    usable = [v for v in versions if not v["hidden"]]
+    blocked = any(is_selected(v) for v in invalid)
+    current = next((v for v in usable if is_selected(v)), None)
+    if current is None and not blocked:
+        current = usable[0] if usable else None
     acc = active_account(st)
 
     try:
@@ -3005,6 +3271,8 @@ def make_snapshot(with_status: bool = False) -> dict:
         "selected": selected,
         "current": current,
         "versions": versions,
+        "invalidVersions": invalid,
+        "selectionBlocked": blocked,
         "hiddenVersionIds": sorted({str(rec["id"]) for rec in hidden_map(st).values()
                                     if isinstance(rec, dict) and rec.get("id")}),
         "lastPlayed": st.get("lastPlayed") if isinstance(st.get("lastPlayed"), dict) else {},
@@ -3110,6 +3378,8 @@ def _mods_context(vid: str = "") -> tuple[Path, str, Path]:
     target = vid or _current_version_id(st)
     if not target:
         raise RuntimeError("没有选择实例。")
+    if vid and not (mc / "versions" / vid / f"{vid}.json").is_file():
+        raise RuntimeError("目标实例已不存在。")
     from ml2 import net
     mods_dir = net.mods_dir_for(mc, target)
     return mc, target, mods_dir.parent
@@ -3251,7 +3521,19 @@ def _unique_target(dest_dir: Path, name: str, is_dir: bool) -> Path:
         index += 1
 
 
-def import_asset(kind: str, vid: str, src: str) -> dict:
+def _copy_import_file(src: Path, dest: Path) -> None:
+    # Claim a new destination atomically. On failure, only remove the file we created.
+    with src.open("rb") as reader:
+        writer = dest.open("xb")
+        try:
+            with writer:
+                shutil.copyfileobj(reader, writer)
+        except BaseException:
+            dest.unlink(missing_ok=True)
+            raise
+
+
+def import_asset(kind: str, vid: str, src: str, expected_run: str = "") -> dict:
     """导入本地资源：mod / resourcepack / shaderpack 收文件，world 收整个存档文件夹。"""
     kind = str(kind or "").strip().lower()
     src_path = Path(str(src or "").strip())
@@ -3268,14 +3550,20 @@ def import_asset(kind: str, vid: str, src: str) -> dict:
         sys.path.insert(0, str(root_dir))
     from ml2 import isolation as _iso
 
+    if not (mc / "versions" / use_id / f"{use_id}.json").is_file():
+        return {"ok": False, "message": "目标实例已不存在。"}
+    run_dir = _iso.run_dir_for(mc, use_id)
+    if expected_run and run_dir.resolve() != Path(expected_run).resolve():
+        return {"ok": False, "message": "实例运行目录已改变，请刷新后重试。"}
+
     if kind == "world":
         if not src_path.is_dir():
             return {"ok": False, "message": "存档要选整个文件夹（里面有 level.dat 的那个）。"}
-        dest_dir = _iso.saves_dir_for(mc, use_id)
+        dest_dir = run_dir / "saves"
     elif kind in ("resourcepack", "shaderpack"):
         if src_path.is_dir():
             return {"ok": False, "message": "资源包/光影要选 .zip 文件。"}
-        dest_dir = _iso.resourcepacks_dir_for(mc, use_id) if kind == "resourcepack" else _iso.run_dir_for(mc, use_id) / "shaderpacks"
+        dest_dir = run_dir / ("resourcepacks" if kind == "resourcepack" else "shaderpacks")
     elif kind == "mod":
         if not src_path.is_file() or src_path.suffix.lower() not in (".jar", ".zip"):
             return {"ok": False, "message": "Mod 要选 .jar 或 .zip 文件。"}
@@ -3293,23 +3581,31 @@ def import_asset(kind: str, vid: str, src: str) -> dict:
                 return {"ok": False, "message": "这个 .zip 文件无法读取。"}
             except (UnicodeError, ValueError):
                 pass
-        if not (mc / "versions" / use_id / f"{use_id}.json").is_file():
-            return {"ok": False, "message": "目标实例已不存在。"}
-        root = Path(os.getcwd())
-        if str(root) not in sys.path:
-            sys.path.insert(0, str(root))
-        from ml2 import net
-        dest_dir = net.mods_dir_for(mc, use_id)
+        dest_dir = run_dir / "mods"
     else:
         return {"ok": False, "message": f"不认识的资源类型：{kind}"}
 
     try:
         dest_dir.mkdir(parents=True, exist_ok=True)
-        dest = _unique_target(dest_dir, src_path.name, src_path.is_dir())
-        if src_path.is_dir():
-            shutil.copytree(str(src_path), str(dest))
-        else:
-            shutil.copy2(str(src_path), str(dest))
+        is_world = src_path.is_dir()
+        if is_world and dest_dir.resolve().is_relative_to(src_path.resolve()):
+            return {"ok": False, "message": "不能将目录导入到它自己的子目录。"}
+        while True:
+            dest = _unique_target(dest_dir, src_path.name, is_world)
+            try:
+                if is_world:
+                    dest.mkdir()
+                else:
+                    _copy_import_file(src_path, dest)
+                break
+            except FileExistsError:
+                continue  # A different importer claimed this name after enumeration.
+        if is_world:
+            try:
+                shutil.copytree(src_path, dest, dirs_exist_ok=True)
+            except Exception:
+                shutil.rmtree(dest, ignore_errors=True)
+                raise
     except Exception as exc:
         return {"ok": False, "message": f"导入失败：{exc}"}
     return {"ok": True, "message": f"已导入 {dest.name}", "path": str(dest), "dir": str(dest_dir)}
@@ -3439,7 +3735,7 @@ def _rename_with_powershell(src: Path, dst: Path) -> bool:
     """部分受控环境会拦截 Python 的 MoveFile；用系统 PowerShell 兜底。"""
     script = (
         f"Move-Item -LiteralPath {_ps_quote(str(src))} "
-        f"-Destination {_ps_quote(str(dst))} -Force -ErrorAction Stop"
+        f"-Destination {_ps_quote(str(dst))} -ErrorAction Stop"
     )
     try:
         done = subprocess.run(
@@ -3453,17 +3749,21 @@ def _rename_with_powershell(src: Path, dst: Path) -> bool:
         return False
 
 
-def toggle_mod(file: str, vid: str = "") -> dict:
+def toggle_mod(file: str, vid: str = "", expected_run: str = "") -> dict:
     root = Path(os.getcwd())
     sys.path.insert(0, str(root))
     from ml2 import mods as modlib
     _mc, target, base = _mods_context(vid)
+    if expected_run and base.resolve() != Path(expected_run).resolve():
+        return {"ok": False, "message": "实例运行目录已改变，请刷新后重试。"}
     m = _find_mod(modlib, base, file)
     last_error = None
     for _ in range(4):
         try:
             p = m.path
             new = p.with_name(p.name.rsplit(".", 1)[0]) if p.name.lower().endswith((".disabled", ".off")) else p.with_name(p.name + ".disabled")
+            if new.exists():
+                return {"ok": False, "message": "目标文件已存在，未覆盖。"}
             p.rename(new)
             m.path = new
             m.enabled = not m.enabled
@@ -3475,7 +3775,7 @@ def toggle_mod(file: str, vid: str = "") -> dict:
             time.sleep(0.35)
     p = m.path
     new = p.with_name(p.name.rsplit(".", 1)[0]) if p.name.lower().endswith((".disabled", ".off")) else p.with_name(p.name + ".disabled")
-    if _rename_with_powershell(p, new):
+    if not new.exists() and _rename_with_powershell(p, new):
         m.path = new
         m.enabled = not m.enabled
         return {"ok": True, "version": target, "file": m.path.name,
@@ -3509,20 +3809,20 @@ def move_misplaced(file: str, vid: str = "", kind: str = "resourcepack") -> dict
     label = "资源包" if kind == "resourcepack" else "光影"
     return {"ok": True, "message": f"已移到{label}：{dest.name}", "path": str(dest), "version": target}
 
-def delete_mod(file: str, vid: str = "") -> dict:
+def delete_mod(file: str, vid: str = "", expected_run: str = "") -> dict:
     root = Path(os.getcwd())
     sys.path.insert(0, str(root))
     from ml2 import mods as modlib
     mc, target, base = _mods_context(vid)
+    if expected_run and base.resolve() != Path(expected_run).resolve():
+        return {"ok": False, "message": "实例运行目录已改变，请刷新后重试。"}
     m = _find_mod(modlib, base, file)
     last_error = None
     for _ in range(4):
         try:
             recycle = mc / ".recycle" / "mods"
             recycle.mkdir(parents=True, exist_ok=True)
-            dest = recycle / m.path.name
-            if dest.exists():
-                dest = recycle / f"{m.path.stem}-{m.path.suffix}"
+            dest = _unique_target(recycle, m.path.name, False)
             m.path.rename(dest)
             return {"ok": True, "version": target, "file": dest.name,
                     "message": "已移到回收目录"}
@@ -3531,9 +3831,7 @@ def delete_mod(file: str, vid: str = "") -> dict:
             time.sleep(0.35)
     recycle = mc / ".recycle" / "mods"
     recycle.mkdir(parents=True, exist_ok=True)
-    dest = recycle / m.path.name
-    if dest.exists():
-        dest = recycle / f"{m.path.stem}-{m.path.suffix}"
+    dest = _unique_target(recycle, m.path.name, False)
     if _rename_with_powershell(m.path, dest):
         return {"ok": True, "version": target, "file": dest.name,
                 "message": "已移到回收目录"}
@@ -3568,6 +3866,7 @@ def _gaps_summary(gaps: list[dict]) -> dict:
     return {"total": len(gaps), "libraries": libs, "assets": assets, "client": client}
 
 
+@_instance_entry_guard
 def verify_version(vid: str) -> dict:
     root = Path(os.getcwd())
     sys.path.insert(0, str(root))
@@ -3578,6 +3877,20 @@ def verify_version(vid: str) -> dict:
         if not (mc / "versions" / vid / f"{vid}.json").exists():
             return {"ok": False, "message": f"找不到实例 {vid} 的版本文件。", "missing": 0}
         ver = core.Version(mc, vid)
+        if ver.loader == "Horizon":
+            from ml2 import horizon
+            try:
+                build = horizon.instance_build(ver)
+            except (RuntimeError, OSError, ValueError):
+                if horizon.cached_package_for(ver) is None:
+                    raise
+                return {"ok": True, "version": vid, "clean": False, "missing": 1,
+                        "message": "Horizon 运行时缺失或损坏，可尝试从同一构建的本地发布包修复。",
+                        "samples": [{"kind": "horizon", "name": "Horizon 运行时文件"}]}
+            clean, detail = horizon.check(horizon.resources_dir(build["buildKey"]), build["prepare"])
+            return {"ok": True, "version": vid, "clean": clean, "missing": int(not clean),
+                    "message": "Horizon 资源完整。" if clean else "Horizon 资源需要重新准备。" + detail[:240],
+                    "samples": [] if clean else [{"kind": "horizon", "name": "Horizon 运行资源"}]}
         found = _version_file_gaps(ver)
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "message": f"检查失败：{type(exc).__name__}: {exc}", "missing": 0}
@@ -3595,13 +3908,51 @@ def verify_version(vid: str) -> dict:
             bits.append(f"{summary['libraries']} 个库")
         if summary["assets"]:
             bits.append(f"{summary['assets']} 个资源")
-        message = "缺少 " + "、".join(bits) + "。"
+        message = "以下文件缺失或损坏：" + "、".join(bits) + "。"
     return {"ok": True, "version": vid, "clean": clean, "message": message,
             "missing": summary["total"], "missingLibraries": summary["libraries"],
             "missingAssets": summary["assets"], "missingClient": summary["client"],
             "samples": [{"kind": g["kind"], "name": g["name"]} for g in gaps[:12]]}
 
 
+def _repair_horizon(ver, stage) -> dict:
+    """Rebuild prepared resources for the installed build without replacing the instance."""
+    from ml2 import horizon, loaders, net
+    try:
+        stage(1, "检查 Horizon 构建与资源…")
+        try:
+            build = horizon.instance_build(ver)
+        except (RuntimeError, OSError, ValueError):
+            package = horizon.cached_package_for(ver)
+            if package is None:
+                raise
+            stage(3, "从已下载的同一构建修复 Horizon 运行时…")
+            build = horizon.install_build(package, pinned_key=horizon.instance_build_key(ver))
+        ready, _ = horizon.check(horizon.resources_dir(build["buildKey"]), build["prepare"])
+        if ready:
+            return {"ok": True, "downloaded": 0, "failed": 0, "message": "Horizon 资源已完整。"}
+
+        stage(5, "读取 Horizon 版本清单…")
+        manifest = loaders.horizon_manifest()
+        metadata = json.loads(manifest.read_bytes())
+        if metadata.get("id") != horizon.HORIZON_MC_VERSION:
+            raise RuntimeError("Horizon 版本清单与运行时不匹配。")
+        stage(10, "检查服务端文件…")
+        server = loaders.prefetch_horizon_server(ver.mc, metadata)
+        with net.preserve_asset_index(ver.mc, metadata):
+            stage(20, "检查并补全基础游戏文件…")
+            net.install_vanilla(ver.mc, metadata, preserve_profile=True)
+            stage(60, "重新准备 Horizon 资源…")
+            horizon.prepare(build, ver.mc, manifest, server,
+                            on_progress=lambda p: stage(60 + int(39 * p), "重新准备 Horizon 资源…"))
+        stage(100, "Horizon 资源已通过校验")
+        return {"ok": True, "failed": 0, "message": "已重新准备并校验 Horizon 资源。"}
+    except Exception as exc:
+        return {"ok": False, "failed": 1, "errorCode": "HORIZON-REPAIR",
+                "message": f"Horizon 资源修复未完成：{exc}"}
+
+
+@_instance_entry_guard
 def repair_version(vid: str, emit=None, *, checked=None) -> dict:
     """补齐实例缺失的客户端 jar / 库 / 资源。emit 走「百分比|文案」。"""
     root = Path(os.getcwd())
@@ -3619,6 +3970,8 @@ def repair_version(vid: str, emit=None, *, checked=None) -> dict:
     ver = checked["version"] if checked is not None else core.Version(mc, vid)
     if ver.mc != mc or ver.id != vid:
         return {"ok": False, "message": "游戏目录已变更，请重新启动。"}
+    if ver.loader == "Horizon":
+        return _repair_horizon(ver, stage)
     initial = checked["gaps"] if checked is not None else _version_file_gaps(ver)["gaps"]
     for gap in initial:
         if gap["kind"] == "asset-index":
@@ -3740,8 +4093,18 @@ def _auto_java(need: int) -> str:
     candidates = find_java_any(need)
     return str(candidates[0]) if candidates else ""
 
-def install_java(major: int, emit=None) -> dict:
-    """下载并解压一个 Java 运行时（Azul Zulu JRE，放在启动器自己的目录里，不改系统）。emit(text) 报进度。"""
+def java_install_plan(major: int):
+    from ml2 import java as j, java_install
+    vendor = str(load_settings().get("javaVendor") or "zulu").lower()
+    if vendor not in j.VENDORS:
+        vendor = "zulu"
+    if not 1 <= major <= 99:
+        raise ValueError("无效的 Java 大版本。")
+    return {"vendor": vendor, "label": j.vendor_label(vendor),
+            "system": str(java_install.system_parent(vendor) / f"{vendor}-{major}")}
+
+
+def install_java(major: int, choice: dict, emit=None) -> dict:
     from ml2 import java as _javalib
     say = emit or (lambda s: None)
     last = [-10]
@@ -3755,13 +4118,21 @@ def install_java(major: int, emit=None) -> dict:
             say(f"正在下载 Java {major} · {pct}%（{done / 1e6:.0f}/{total / 1e6:.0f} MB）")
 
     try:
-        vendor = str(load_settings().get("javaVendor") or "zulu")
-        path = _javalib.ensure_java(int(major), vendor=vendor, on_log=say, on_progress=on_progress)
+        plan = java_install_plan(major)
+        if choice.get("vendor") != plan["vendor"]:
+            raise _javalib.java_install.InstallError("choice_required", "请重新确认安装位置和发行商。")
+        path = _javalib.ensure_java(int(major), vendor=plan["vendor"], scope=choice.get("scope"),
+                                    directory=choice.get("directory") or "", on_log=say, on_progress=on_progress)
         return {"ok": True, "path": path, "message": f"Java {major} 已就绪。"}
+    except _javalib.java_install.InstallError as exc:
+        return {"ok": False, "code": exc.code, "message": str(exc)}
     except Exception as exc:
-        return {"ok": False, "message": f"下载 Java {major} 失败：{exc}"}
+        return {"ok": False, "code": "install", "message": f"安装 Java {major} 时出错：{exc}"}
 
 
+@_instance_entry_guard  # refuse before acquiring/creating any lock
+@_root_mutation
+@_instance_entry_guard  # including a directory changed while acquiring the lock
 def launch_version(vid: str, emit=None, *, java_once: str = "", offline: bool = False,
                    auto_repair: bool = False) -> dict:
     """启动实例：走 --progress 时逐行吐阶段事件（`序号|短标题|说明`）与日志尾（`› 文本`）。"""
@@ -3777,17 +4148,19 @@ def launch_version(vid: str, emit=None, *, java_once: str = "", offline: bool = 
     root = Path(os.getcwd())
     sys.path.insert(0, str(root))
 
-    # 同一实例不重复启动：已有存活进程时直接告诉前端，别开第二个。
+    st = load_settings()
+    mc = game_dir(st)
     for row in _prune_running():
-        if str(row.get("version") or "") == vid and (not row.get("root") or os.path.normcase(str(row["root"])) == os.path.normcase(str(game_dir(load_settings())))):
+        if _running_here(row, vid, mc):
             return {"ok": True, "pid": int(row.get("pid") or 0), "alreadyRunning": True,
                     "message": f"{vid} 已经在运行中。"}
+    if _version_dir(st, vid) is None or not regular_entry(mc / "versions" / vid / f"{vid}.json"):
+        return {"ok": False, "message": "找不到可启动的实例或版本配置。"}
 
     stage(0, "读取实例设置")
     log(f"工作目录 {root}")
     from ml2 import core  # 延迟导入，--snapshot 不需要加载启动引擎
 
-    st = load_settings()
     acc = active_account(st)
     if not acc or not (acc.get("name") or acc.get("uuid")):
         return {"ok": False, "message": "还没有登录 Minecraft 账号，请先在账户页添加账户。"}
@@ -3798,15 +4171,8 @@ def launch_version(vid: str, emit=None, *, java_once: str = "", offline: bool = 
         from ml2 import session
         stage(0, "确认登录状态")
         try:
-            original_key = _acc_key(acc)
             fresh = session.validate_account(acc, str(acc.get("msClientId") or st.get("msClientId") or __import__("ml2.auth", fromlist=["x"]).CLIENT_ID))
-            for index, item in enumerate(st.get("accounts") or []):
-                if isinstance(item, dict) and _acc_key(item) == original_key:
-                    st["accounts"][index] = fresh
-                    break
-            acc = fresh
-            st["active"] = _acc_key(acc)
-            save_settings(st)
+            st, acc = _save_validated_session(acc, fresh)
         except session.SessionError as exc:
             return {"ok": False, "needLogin": exc.need_login, "errorCode": exc.code, "message": str(exc)}
     log(f"账户 {acc.get('name')}（{acc.get('type') or 'offline'}）")
@@ -3826,31 +4192,13 @@ def launch_version(vid: str, emit=None, *, java_once: str = "", offline: bool = 
         pid = int(res.get("pid") or 0)
         log_path = str(res.get("log_path") or "")
         stage(3, "等待游戏窗口")
-        if pid:
-            rows = [row for row in _prune_running()
-                    if str(row.get("version") or "") != vid
-                    or (row.get("root") and os.path.normcase(str(row["root"])) != os.path.normcase(str(mc)))]
-            ident = _process_identity(pid)
-            rows.append({"pid": pid, "version": vid, "root": str(mc),
-                         "startedAt": int(time.time() * 1000), "log": log_path,
-                         "image": str(ident.get("image") or ""), "created": int(ident.get("created") or 0)})
-            _save_running(rows)
+        warning = _record_started(st, vid, mc, pid, log_path)
         if log_path:
             log(f"日志 {log_path}")
             for tail in _tail_lines(log_path):
                 log(tail[:160])
-        last_played = st.get("lastPlayed")
-        if not isinstance(last_played, dict):
-            last_played = {}
-        last_played[instance_key(mc, vid)] = int(time.time() * 1000)
-        st["lastPlayed"] = last_played
-        try:
-            with open(settings_path(), "w", encoding="utf-8") as f:
-                json.dump(st, f, ensure_ascii=False, indent=2)
-        except Exception:
-            pass
         return {"ok": True, "pid": pid,
-                "message": f"已启动 {vid}（Horizon），日志写入 {log_path}"}
+                "message": f"已启动 {vid}（Horizon），日志写入 {log_path}" + ("；" + warning if warning else "")}
 
     stage(1, "检查游戏文件")
     try:
@@ -3910,7 +4258,7 @@ def launch_version(vid: str, emit=None, *, java_once: str = "", offline: bool = 
     log(f"实例 {vid}，推荐 Java {need_java or '未声明'}")
     show_console = os.name == "nt" and _instance_console_enabled(version.dir)
     java = Path(java_path)
-    if os.name == "nt" and java.name.lower() in {"java.exe", "javaw.exe"}:
+    if not java_once and os.name == "nt" and java.name.lower() in {"java.exe", "javaw.exe"}:
         preferred = java.with_name("java.exe" if show_console else "javaw.exe")
         if preferred.is_file():
             java = preferred
@@ -3977,74 +4325,114 @@ def launch_version(vid: str, emit=None, *, java_once: str = "", offline: bool = 
     _set_priority(pid, _extra["priority"])
     log(f"进程 PID {pid}")
     log_path = str(getattr(launcher, "log_path", "") or "")
-    if pid:
-        rows = [row for row in _prune_running() if str(row.get("version") or "") != vid or (row.get("root") and os.path.normcase(str(row["root"])) != os.path.normcase(str(mc)))]
-        ident = _process_identity(pid)
-        rows.append({"pid": pid, "version": vid, "root": str(mc), "startedAt": int(time.time() * 1000),
-                     "log": log_path, "image": str(ident.get("image") or ""),
-                     "created": int(ident.get("created") or 0)})
-        _save_running(rows)
+    warning = _record_started(st, vid, mc, pid, log_path)
     if log_path:
         log(f"日志 {log_path}")
         for tail in _tail_lines(log_path):
             log(tail[:160])
 
-    last_played = st.get("lastPlayed")
-    if not isinstance(last_played, dict):
-        last_played = {}
-    last_played[instance_key(mc, vid)] = int(time.time() * 1000)
-    st["lastPlayed"] = last_played
-    try:
-        with open(settings_path(), "w", encoding="utf-8") as f:
-            json.dump(st, f, ensure_ascii=False, indent=2)
-    except Exception:
-        pass
-
     return {"ok": True, "pid": pid,
-            "message": f"已启动 {vid}，日志写入 {launcher.log_path}"}
+            "message": f"已启动 {vid}，日志写入 {launcher.log_path}" + ("；" + warning if warning else "")}
 
 
-def read_logs(file_name: str = "", limit: int = 400) -> dict:
-    base = Path(os.environ.get("APPDATA") or str(Path.home())) / "MeowLauncher" / "logs"
-    if not base.is_dir():
-        return {"ok": False, "message": "还没有日志目录，先启动一次游戏。", "dir": str(base),
-                "file": "", "files": [], "lines": []}
+def _log_tail(path: Path, budget: int = 1024 * 1024):
+    with path.open("rb") as fh:
+        size = fh.seek(0, os.SEEK_END)
+        start = max(0, size - budget)
+        fh.seek(max(0, start - 1))
+        leading_fragment = start > 0 and fh.read(1) != b"\n"
+        return fh.read(budget), start, leading_fragment
 
+
+def _scoped_launcher_tail(path: Path, mc: Path):
+    # Older Java stdout files use only the instance name in APPDATA. Accept
+    # their most recent launch only when its root marker matches this root.
+    # Never present the entire append-only file as an instance's log.
+    from ml2.core import launch_log_marker
+    block, _, _ = _log_tail(path)
+    offset = block.rfind(b"[MeowLauncher] Java launch ")
+    if offset < 0 or not block.startswith(launch_log_marker(mc), offset):
+        return None
+    return block[offset:], 0, False
+
+
+def read_logs(file_name: str = "", limit: int = 400, *, vid: str = "") -> dict:
+    launcher_dir = Path(os.environ.get("APPDATA") or str(Path.home())) / "MeowLauncher" / "logs"
+    base = launcher_dir
+    mc = None
+    launcher_log = None
+    if vid:
+        st = load_settings()
+        mc = game_dir(st)
+        instance = _version_dir(st, vid)
+        if instance is None or not regular_entry(instance / f"{vid}.json"):
+            return {"ok": False, "message": "找不到此实例，未读取其他目录的日志。",
+                    "dir": "", "file": "", "files": [], "lines": []}
+        from ml2 import isolation
+        base = isolation.run_dir_for(mc, vid) / "logs"
+        if linked(base):
+            return {"ok": False, "message": "实例日志目录是链接，未读取。",
+                    "dir": "", "file": "", "files": [], "lines": []}
+        # Avoid presenting another root's same-named running stdout stream.
+        candidate = launcher_dir / f"{vid}.log"
+        if regular_entry(candidate) and not linked(launcher_dir):
+            others = any(same_id(row.get("version", ""), vid)
+                         and (not row.get("root") or not same_root(mc, row["root"]))
+                         for row in _prune_running())
+            if not others:
+                try:
+                    if _scoped_launcher_tail(candidate, mc) is not None:
+                        launcher_log = candidate
+                except OSError:
+                    pass
+
+    paths = {}
     files = []
-    for path in base.glob("*.log"):
+    for path in ([*base.glob("*.log")] if base.is_dir() else []):
+        if not regular_entry(path):
+            continue
+        paths[path.name] = path
+    if launcher_log is not None:
+        paths.setdefault(launcher_log.name, launcher_log)
+    for name, path in paths.items():
         try:
             st = path.stat()
         except OSError:
             continue
-        files.append({"name": path.name, "mtime": int(st.st_mtime * 1000), "size": st.st_size})
+        files.append({"name": name, "mtime": int(st.st_mtime * 1000), "size": st.st_size})
     files.sort(key=lambda item: item["mtime"], reverse=True)
     if not files:
-        return {"ok": False, "message": "日志目录里还没有 .log 文件。", "dir": str(base),
-                "file": "", "files": [], "lines": []}
+        return {"ok": False, "message": "日志目录里还没有 .log 文件，先启动一次游戏再查看。",
+                "dir": str(base), "file": "", "files": [], "lines": []}
 
     wanted = str(file_name or "").strip()
-    target = None
-    for item in files:
-        if wanted and item["name"] == wanted:
-            target = base / item["name"]
-            break
+    picked = next((item["name"] for item in files if same_id(item["name"], wanted)), "") if wanted else files[0]["name"]
+    target = paths.get(picked)
     if target is None:
-        target = base / files[0]["name"]
+        return {"ok": False, "message": "找不到指定的日志文件，请选择其他文件。",
+                "dir": str(base), "file": wanted, "files": files, "lines": []}
 
-    lines: list[str] = []
+    # Follow mode polls frequently: never scan the whole history.
     try:
-        with open(target, "r", encoding="utf-8", errors="replace") as fh:
-            for index, line in enumerate(fh):
-                if index > 20000:
-                    break
-                lines.append(line.rstrip("\r\n"))
+        if not regular_entry(target):
+            raise OSError("日志文件不存在或是链接")
+        if vid and target == launcher_log:
+            tail_data = _scoped_launcher_tail(target, mc)
+            if tail_data is None:
+                raise OSError("启动日志已切换到另一个游戏目录")
+            block, start, leading_fragment = tail_data
+        else:
+            block, start, leading_fragment = _log_tail(target)
     except OSError as exc:
         return {"ok": False, "message": f"读取日志失败：{exc}", "dir": str(base),
                 "file": target.name, "files": files, "lines": []}
 
-    tail = lines[-limit:]
-    return {"ok": True, "dir": str(base), "file": target.name, "files": files,
-            "lines": tail, "total": len(lines), "truncated": len(lines) > len(tail)}
+    lines = block.decode("utf-8", errors="replace").splitlines()
+    if leading_fragment and lines:
+        lines[0] = "…" + lines[0]
+    tail = lines[-max(1, limit):]
+    return {"ok": True, "dir": str(target.parent), "file": target.name, "files": files,
+            "lines": tail, "total": -1 if start else len(lines), "truncated": start > 0 or len(lines) > len(tail)}
 
 
 def list_mojang_versions(force: bool = False, *, cache_only: bool = False) -> dict:
@@ -4349,10 +4737,15 @@ def install_version(vid: str, loader: str = "vanilla", loader_version: str = "",
     def check_destination():
         if loader == "horizon" and custom_name == vid:
             return {"ok": False, "message": "请不要用原版版本号作为 Horizon 实例名称。"}
-        if custom_name and (not re.fullmatch(r'[^\\/:*?"<>|]+', custom_name)
-                            or custom_name.endswith(('.', ' ')) or custom_name in ('.', '..')):
+        if not valid_id(vid) or (custom_name and not valid_id(custom_name)):
             return {"ok": False, "message": "实例名称包含无效字符。"}
-        if expected and (versions_dir / expected).exists():
+        try:
+            instance_dir(mc, vid)
+            if expected:
+                instance_dir(mc, expected)
+        except (ValueError, OSError, RuntimeError) as exc:
+            return {"ok": False, "message": str(exc)}
+        if expected and os.path.lexists(versions_dir / expected):
             return {"ok": False, "conflict": expected,
                     "message": f"已有同名实例「{expected}」，请更换名称或安装目录。"}
         try:
@@ -4410,11 +4803,15 @@ def install_version(vid: str, loader: str = "vanilla", loader_version: str = "",
     base = versions_dir / vid
     base_profile = base / f"{vid}.json"
     previous_base = base_profile.read_bytes() if loader not in ("vanilla", "horizon") and base_profile.is_file() else None
-    # 自定义原版名称时使用独立的临时目录，不移动同版本的既有实例和存档。
-    staged = loader == "vanilla" and custom_name and custom_name != vid
+    # All vanilla installs, even the default name, are published only after
+    # the same verifier used at launch succeeds. The stage is on the same volume.
+    staged = loader == "vanilla"
     if staged:
         base = Path(tempfile.mkdtemp(prefix=".meow-vanilla-", dir=versions_dir))
         metadata = dict(metadata, id=base.name, clientVersion=vid)
+        if metadata.get("jar") == vid:
+            metadata["jar"] = base.name
+        (base / ".meow-installing").touch()
 
     try:
         guard = net.preserve_asset_index(mc, metadata) if loader == "horizon" else nullcontext()
@@ -4458,8 +4855,8 @@ def install_version(vid: str, loader: str = "vanilla", loader_version: str = "",
             if extra is not None:
                 try:
                     with ui.phase("copy", 94):
-                        _, _, instance_dir = _mods_context(result_id)
-                        mods = instance_dir / "mods"
+                        _, _, prereq_instance = _mods_context(result_id)
+                        mods = prereq_instance / "mods"
                         mods.mkdir(parents=True, exist_ok=True)
                         shutil.copy2(extra, mods / extra.name)
                 except Exception as exc:
@@ -4474,17 +4871,30 @@ def install_version(vid: str, loader: str = "vanilla", loader_version: str = "",
                 horizon.write_instance(mc, expected, build)
                 result_id = expected
             elif staged:
-                profile = base / f"{base.name}.json"
-                profile.write_text(json.dumps(dict(metadata, id=custom_name), indent=2), encoding="utf-8")
-                profile.rename(base / f"{custom_name}.json")
-                jar.rename(base / f"{custom_name}.jar")
-                base.rename(versions_dir / custom_name)
-                result_id = custom_name
+                result_id = base.name
             if not (versions_dir / result_id / f"{result_id}.json").is_file():
                 raise RuntimeError("未找到实例配置，请重试安装。")
         if loader != "horizon":
             with ui.phase("verify", 98):
                 _fill_install_gaps(mc, result_id, ui)
+                if staged:
+                    # Downloads and repair are finished. Prepare public filenames
+                    # privately, then publish with one same-volume directory rename.
+                    from ml2.filelock import writer_lock
+                    target = versions_dir / expected
+                    public = dict(metadata, id=expected)
+                    if public.get("jar") == base.name:
+                        public["jar"] = expected
+                    profile = base / f"{base.name}.json"
+                    profile.write_text(json.dumps(public, indent=2), encoding="utf-8")
+                    profile.rename(base / f"{expected}.json")
+                    jar.rename(base / f"{expected}.jar")
+                    with writer_lock(versions_dir / ".meow-vanilla-publish.lock", timeout=8):
+                        if os.path.lexists(target):
+                            raise FileExistsError(f"已有同名实例「{expected}」，未覆盖。")
+                        (base / ".meow-installing").unlink()
+                        base.rename(target)
+                    result_id = expected
         return {"ok": True, "message": f"已安装 {result_id}{note}", "version": result_id}
     finally:
         if previous_base is not None:
@@ -4712,10 +5122,9 @@ def _dep_card(item: dict, curseforge: bool, key: str | None, net, *, details: bo
             "url": f"https://www.curseforge.com/projects/{mod_id}" if mod_id else "",
         }
     pid = str(item.get("project_id") or "")
-    files = sorted(item.get("files") or [],
-                   key=lambda f: (not f.get("primary"), f.get("filename") or ""))
-    name = str(files[0].get("filename") or "") if files else ""
-    size = int(files[0].get("size") or 0) if files else 0
+    primary = net.modrinth_primary_file(item)
+    name = str(primary.get("filename") or "")
+    size = int(primary.get("size") or 0)
     try:
         info = (net.modrinth_project(pid) or {}) if details else {}
     except Exception:
@@ -4778,12 +5187,10 @@ def _install_online_mod(source: str, project_id: str, file_id: str, context,
         if curseforge:
             name = str(item.get("fileName") or "")
         else:
-            files = sorted(item.get("files") or [],
-                           key=lambda f: (not f.get("primary"), f.get("filename") or ""))
-            name = str(files[0].get("filename") or "") if files else ""
+            name = str(net.modrinth_primary_file(item).get("filename") or "")
         if not name.lower().endswith((".jar", ".zip")) or any(ch in name for ch in "/\\:"):
             raise RuntimeError("这个 Mod 没有可安装的文件。")
-        return name
+        return net.resource_filename(name)
 
     def visit(pid: str, exact: str, *, main: bool = False) -> dict:
         override = str(dep_versions.get(pid) or "") if not main else ""
@@ -4855,7 +5262,7 @@ def _install_online_mod(source: str, project_id: str, file_id: str, context,
         if not main:
             if not (dest / name).is_file():
                 dependencies.append(item)
-            elif plan_only and show_installed_deps:
+            else:
                 installed_dependencies.append(item)
         return item
 
@@ -4865,11 +5272,17 @@ def _install_online_mod(source: str, project_id: str, file_id: str, context,
         dependencies = [item for item in dependencies if filename(item).casefold() not in skip]
     names = [filename(item) for item in dependencies]
     main_name = filename(main_file)
+    installed_names = [filename(item) for item in installed_dependencies]
+    all_names = [*names, *installed_names, main_name]
+    if len(set(name.casefold() for name in all_names)) != len(all_names):
+        raise RuntimeError("安装文件中有同名 Mod，请在 Mod 管理中处理后重试。")
     transaction = [source, str(dest.resolve()), target, project_id,
                    [(str(item.get("id") or ""), filename(item)) for item in [*dependencies, main_file]]]
     plan = hashlib.sha256(json.dumps(transaction).encode("utf-8")).hexdigest()
     if plan_only:
-        visible = {id(item) for item in [*dependencies, *installed_dependencies]}
+        visible = {id(item) for item in dependencies}
+        if show_installed_deps:
+            visible.update(id(item) for item in installed_dependencies)
         cards = []
         for pid, item in selected.items():
             if id(item) not in visible:
@@ -4889,9 +5302,6 @@ def _install_online_mod(source: str, project_id: str, file_id: str, context,
                 "dependencies": names, "dependencyCards": cards, "confirmation": plan}
     if (confirmation or names) and confirmation != plan:
         raise RuntimeError("安装内容有变化，请重新点安装并确认前置。")
-    if len(set(name.casefold() for name in [*names, main_name])) != len(names) + 1:
-        raise RuntimeError("安装文件中有同名 Mod，请在 Mod 管理中处理后重试。")
-
     dest.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".meow-mod-", dir=dest.parent) as tmp:
         staging = Path(tmp)
@@ -4900,17 +5310,11 @@ def _install_online_mod(source: str, project_id: str, file_id: str, context,
                 net.install_curseforge_file(item, staging)
             elif not net.install_modrinth_version(item, staging):
                 raise RuntimeError(f"{filename(item)} 没有可下载内容。")
-        for name in names:
-            try:
-                # 另一个安装任务已放入同名前置时，不覆盖它。
-                if os.name == "nt":
-                    os.rename(staging / name, dest / name)
-                else:
-                    os.link(staging / name, dest / name)
-            except FileExistsError:
-                if not (dest / name).is_file():
-                    raise
-        os.replace(staging / main_name, dest / main_name)
+        from ml2.mod_publish import publish
+        installed_checks = {filename(item): (net.curseforge_file_checks(item) if curseforge else
+                                             net.modrinth_file_checks(net.modrinth_primary_file(item)))
+                            for item in installed_dependencies}
+        publish(staging, dest, names, installed_checks, main_name)
     suffix = f"和 {len(names)} 个前置" if names else ""
     return {"ok": True, "message": f"已安装 {main_name}{suffix}", "path": str(dest / main_name),
             "file": main_name, "version": target, "source": source, "kind": "mod"}
@@ -5248,6 +5652,8 @@ def list_packs(vid: str = "") -> dict:
     st = load_settings()
     mc = game_dir(st)
     use_id = vid or str(st.get("selected") or "")
+    if vid and not (mc / "versions" / vid / f"{vid}.json").is_file():
+        return {"ok": False, "dir": "目标实例已不存在。"}
     # 资源包 / 光影 / 存档 / 截图都在「游戏实际运行目录」：开了版本隔离是 versions/<id>，没开就是游戏根目录。
     from ml2 import isolation as _iso
     vdir = _iso.run_dir_for(mc, use_id) if use_id else mc
@@ -5315,12 +5721,16 @@ def list_saves(vid: str = "") -> dict:
     return {"ok": True, "version": use_id, "savesDir": str(sdir), "saves": rows}
 
 
-def install_datapack(vid: str, save: str, source: str) -> dict:
+def install_datapack(vid: str, save: str, source: str, expected_run: str = "") -> dict:
     """把本地 zip/jar 数据包装到 saves/<save>/datapacks；同名已存在时拒绝，不覆盖。"""
     save = (save or "").strip()
     if not save or "/" in save or "\\" in save or save in (".", ".."):
         return {"ok": False, "message": "没有指定存档。"}
     vdir, use_id = _run_dir_of(vid)
+    if use_id and not (game_dir(load_settings()) / "versions" / use_id / f"{use_id}.json").is_file():
+        return {"ok": False, "message": "目标实例已不存在。"}
+    if expected_run and vdir.resolve() != Path(expected_run).resolve():
+        return {"ok": False, "message": "实例运行目录已改变，请刷新后重试。"}
     save_dir = vdir / "saves" / save
     if not save_dir.is_dir():
         return {"ok": False, "message": "存档不存在：" + save}
@@ -5338,7 +5748,9 @@ def install_datapack(vid: str, save: str, source: str) -> dict:
     if dest.exists():
         return {"ok": False, "message": "同名数据包已存在：" + src.name}
     try:
-        shutil.copy2(src, dest)
+        _copy_import_file(src, dest)
+    except FileExistsError:
+        return {"ok": False, "message": "同名数据包已存在：" + src.name}
     except Exception as exc:
         return {"ok": False, "message": "复制失败：" + str(exc)}
     return {"ok": True, "version": use_id, "save": save, "name": dest.name,
@@ -5388,8 +5800,10 @@ def ms_poll(device_code: str, on_authorized=None) -> dict:
     except auth.AuthError as exc:
         text = str(exc)
         low = text.lower()
-        if ("authorization_pending" in low or "slow_down" in low
-                or "aadsts70016" in low or "not yet been authorized" in low):
+        if exc.code == "slow_down" or (not exc.code and "slow_down" in low):
+            return {"ok": True, "pending": True, "slowDown": True, "message": "等待浏览器授权…"}
+        if exc.code == "authorization_pending" or (not exc.code and
+                ("authorization_pending" in low or "aadsts70016" in low or "not yet been authorized" in low)):
             return {"ok": True, "pending": True, "message": "等待浏览器授权…"}
         return {"ok": False, "message": text}
     msa = str(tok.get("access_token") or "")
@@ -5403,24 +5817,25 @@ def ms_poll(device_code: str, on_authorized=None) -> dict:
     except session.SessionError as exc:
         return {"ok": False, "needLogin": exc.need_login, "errorCode": exc.code, "message": str(exc)}
     name, uuid = acc["name"], acc["uuid"]
-    accounts = st.get("accounts")
-    if not isinstance(accounts, list):
-        accounts = []
-    accounts = [a for a in accounts if isinstance(a, dict)
-                and not (str(a.get("uuid") or "") == uuid or str(a.get("name") or "").lower() == name.lower())]
-    accounts.append(acc)
-    st["accounts"] = accounts
-    st["active"] = _acc_key(acc)
-    st["activePinned"] = True
-    st["player"] = name
-    st.pop("noAccount", None)
-    save_settings(st)
     # 首次登录就把皮肤和披风取下来：否则新账号的头像、皮肤预览一开始是空白（缓存里什么都没有）
     try:
         profile = auth.minecraft_profile(acc["access_token"])
         _cache_profile_textures(uuid, profile.get("skins"), profile.get("capes"))
     except Exception:
         pass
+    # Commit the authenticated identity last, using the latest preferences/accounts.
+    with _edit_settings() as st:
+        accounts = st.get("accounts")
+        if not isinstance(accounts, list):
+            accounts = []
+        previous = next((a for a in accounts if _same_microsoft_account(a, acc)), {})
+        accounts = [a for a in accounts if not _same_microsoft_account(a, acc)]
+        accounts.append({**previous, **acc})
+        st["accounts"] = accounts
+        st["active"] = _acc_key(acc)
+        st["activePinned"] = True
+        st["player"] = name
+        st.pop("noAccount", None)
     return {"ok": True, "pending": False, "name": name, "uuid": uuid,
             "message": f"已登录 {name}"}
 
@@ -5753,6 +6168,11 @@ def main(argv: list[str]) -> int:
         return result
 
     try:
+        if argv[:1] == ["--doctor"]:
+            from ml2.doctor import diagnose
+            window = (int(argv[2]), int(argv[3])) if len(argv) == 4 else None
+            _emit_json(diagnose(game_dir(load_settings()), argv[1] if len(argv) in (2, 4) else "", window))
+            return 0
         if "--launcher-download" in argv:
             # Launcher updates use the same connection pool, routing and segmented engine as game files.
             from ml2 import net
@@ -5815,8 +6235,9 @@ def main(argv: list[str]) -> int:
                 print(json.dumps({"ok": False, "message": "没有指定目录。"}, ensure_ascii=False))
                 return 2
             st = load_settings()
-            rows = scan_versions(Path(ddir), st)
-            print(json.dumps({"ok": True, "gameDir": ddir, "versions": rows},
+            rows = scan_versions(Path(ddir), st, diagnostics=True)
+            print(json.dumps({"ok": True, "gameDir": ddir, "versions": [v for v in rows if v["valid"]],
+                              "invalidVersions": [v for v in rows if not v["valid"]]},
                              ensure_ascii=False, separators=(",", ":")))
             return 0
         if "--set-dir" in argv:
@@ -5860,6 +6281,10 @@ def main(argv: list[str]) -> int:
                 auto_repair="--auto-repair" in argv)),
                              ensure_ascii=False, separators=(",", ":")))
             return 0
+        if "--java-install-plan" in argv:
+            i = argv.index("--java-install-plan")
+            _emit_json(java_install_plan(int(argv[i + 1])))
+            return 0
         if "--java-install" in argv:
             idx = argv.index("--java-install")
             raw = argv[idx + 1] if idx + 1 < len(argv) else ""
@@ -5872,7 +6297,8 @@ def main(argv: list[str]) -> int:
                 if want_progress:
                     _emit_json({"stage": text})
 
-            print(json.dumps(install_java(int(raw), emit_java if want_progress else None),
+            choice = decode_json_arg(argv[idx + 2]) if idx + 2 < len(argv) else {}
+            print(json.dumps(install_java(int(raw), choice, emit_java if want_progress else None),
                              ensure_ascii=False, separators=(",", ":")))
             return 0
         if "--verify-version" in argv:
@@ -5957,8 +6383,15 @@ def main(argv: list[str]) -> int:
             return 0
         if "--logs" in argv:
             idx = argv.index("--logs")
-            name = argv[idx + 1] if idx + 1 < len(argv) else ""
-            print(json.dumps(read_logs(name), ensure_ascii=False))
+            name = argv[idx + 1] if idx + 1 < len(argv) and argv[idx + 1] != "--log-instance" else ""
+            vid = ""
+            if "--log-instance" in argv:
+                instance_idx = argv.index("--log-instance")
+                vid = argv[instance_idx + 1] if instance_idx + 1 < len(argv) else ""
+                if not vid:
+                    print(json.dumps({"ok": False, "message": "没有指定实例。", "files": [], "lines": []}, ensure_ascii=False))
+                    return 0
+            print(json.dumps(read_logs(name, vid=vid), ensure_ascii=False))
             return 0
         if "--mods" in argv:
             idx = argv.index("--mods")
@@ -5993,7 +6426,8 @@ def main(argv: list[str]) -> int:
             idx = argv.index("--toggle-mod")
             file = argv[idx + 1] if idx + 1 < len(argv) else ""
             vid = argv[idx + 2] if idx + 2 < len(argv) else ""
-            print(json.dumps(toggle_mod(file, vid), ensure_ascii=False, separators=(",", ":")))
+            expected_run = argv[idx + 3] if idx + 3 < len(argv) else ""
+            print(json.dumps(toggle_mod(file, vid, expected_run), ensure_ascii=False, separators=(",", ":")))
             return 0
         if "--import-modpack" in argv:
             idx = argv.index("--import-modpack")
@@ -6006,7 +6440,8 @@ def main(argv: list[str]) -> int:
             kind = argv[idx + 1] if idx + 1 < len(argv) else ""
             vid = argv[idx + 2] if idx + 2 < len(argv) else ""
             src = argv[idx + 3] if idx + 3 < len(argv) else ""
-            print(json.dumps(import_asset(kind, vid, src), ensure_ascii=False))
+            expected_run = argv[idx + 4] if idx + 4 < len(argv) else ""
+            print(json.dumps(import_asset(kind, vid, src, expected_run), ensure_ascii=False))
             return 0
         if "--move-misplaced" in argv:
             idx = argv.index("--move-misplaced")
@@ -6019,7 +6454,8 @@ def main(argv: list[str]) -> int:
             idx = argv.index("--delete-mod")
             file = argv[idx + 1] if idx + 1 < len(argv) else ""
             vid = argv[idx + 2] if idx + 2 < len(argv) else ""
-            print(json.dumps(delete_mod(file, vid), ensure_ascii=False, separators=(",", ":")))
+            expected_run = argv[idx + 3] if idx + 3 < len(argv) else ""
+            print(json.dumps(delete_mod(file, vid, expected_run), ensure_ascii=False, separators=(",", ":")))
             return 0
         if "--refresh-version-names" in argv:
             # 抓 MC 百科的大版本中文代号，缓存 7 天；失败不影响前端（前端自带硬编码表）。
@@ -6067,7 +6503,8 @@ def main(argv: list[str]) -> int:
             vid = argv[idx + 1] if idx + 1 < len(argv) else ""
             save = argv[idx + 2] if idx + 2 < len(argv) else ""
             src = argv[idx + 3] if idx + 3 < len(argv) else ""
-            print(json.dumps(install_datapack(vid, save, src), ensure_ascii=False,
+            expected_run = argv[idx + 4] if idx + 4 < len(argv) else ""
+            print(json.dumps(install_datapack(vid, save, src, expected_run), ensure_ascii=False,
                              separators=(",", ":")))
             return 0
         if "--download-online-file" in argv:
@@ -6430,4 +6867,7 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    # WinUI reads both redirected pipes as UTF-8 regardless of the system code page.
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     raise SystemExit(main(sys.argv[1:]))

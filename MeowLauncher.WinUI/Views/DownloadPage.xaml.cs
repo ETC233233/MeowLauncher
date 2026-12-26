@@ -132,8 +132,13 @@ public sealed partial class DownloadPage : Page, IPageSearchFilter
         Loaded += (_, _) =>
         {
             VersionNames.Changed += OnVersionNamesChanged;
+            VersionInstallTasks.Installed += OnVersionInstalled;
         };
-        Unloaded += (_, _) => VersionNames.Changed -= OnVersionNamesChanged;
+        Unloaded += (_, _) =>
+        {
+            VersionNames.Changed -= OnVersionNamesChanged;
+            VersionInstallTasks.Installed -= OnVersionInstalled;
+        };
         Loaded += (_, _) => _ = LoadAsync();
         Loaded += (_, _) => _ = LoadSourceAsync();
         Loaded += (_, _) =>
@@ -315,6 +320,8 @@ public sealed partial class DownloadPage : Page, IPageSearchFilter
     }
 
     /// <summary>装完之后只同步「已安装」标记：列表不重建，滚动位置、分类、搜索都原样。</summary>
+    private void OnVersionInstalled() => _ = SyncInstalledAsync();
+
     private async Task SyncInstalledAsync()
     {
         try
@@ -643,6 +650,7 @@ public sealed partial class DownloadPage : Page, IPageSearchFilter
 
         void Paint(Button button, bool selected)
         {
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(button, selected ? "已选中" : "");
             button.Background = selected ? on : clear;
             button.Foreground = selected ? text : text2;
             button.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
@@ -978,96 +986,12 @@ public sealed partial class DownloadPage : Page, IPageSearchFilter
         if (_host is null) return;
         var args = new DownloadDetailArgs(v, _host,
             (kind, loaderVersion, api, folder, instanceName) =>
-                _ = InstallAsync(v, kind, loaderVersion, api, folder, instanceName),
+                _ = VersionInstallTasks.RunAsync(new VersionInstallRequest(v.Id, kind, loaderVersion,
+                    instanceName, folder, api?.ProjectId ?? "", api?.VersionId ?? "")),
             RefreshForge: _refreshForge);
         if (LoaderCompatibility.CanQuery(v.Id, "forge")) _refreshForge = false;
         _host.OpenSubPage(typeof(DownloadDetailPage), args, "获取", "下载版本", v.Id);
     }
-
-    /// <summary>任务标题就用即将装出来的那个实例名（原版＝版本号，带加载器则把加载器和版本拼进去）。</summary>
-    private static string DefaultInstanceName(string versionId, string kind, string loaderVersion)
-    {
-        var ver = (loaderVersion ?? "").Trim();
-        if (kind == "vanilla" || ver.Length == 0) return versionId;
-        return kind switch
-        {
-            "fabric" => $"{versionId}-Fabric_{ver}",
-            "quilt" => $"{versionId}-Quilt_{ver}",
-            "forge" => $"{versionId}-forge-{ver}",
-            "neoforge" => $"{versionId}-neoforge-{ver}",
-            "horizon" => $"{versionId}-Horizon",
-            _ => versionId,
-        };
-    }
-
-    private async Task InstallAsync(MojangVersionInfo v, string kind, string loaderVersion,
-        DownloadApiSelection? api, string folder, string instanceName)
-    {
-        if (Directory.Exists(Path.Combine(folder, "versions", instanceName))) return;
-
-        var name = string.IsNullOrWhiteSpace(instanceName) ? DefaultInstanceName(v.Id, kind, loaderVersion) : instanceName;
-        var task = TaskCenter.Add($"安装 {name}", "检查安装目录", "download", targetIcon: InstanceIcon.ForLoader(kind));
-        var progress = new Progress<string>(line =>
-        {
-            if (!task.IsActive) return;
-            var raw = line ?? "";
-            // 结构化事件：@steps 步骤名 / @step 单步状态 / @stat 速度与剩余文件；其余仍是旧的「百分比|文案」。
-            if (raw.StartsWith("@steps|", StringComparison.Ordinal))
-            {
-                var names = raw[7..].Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                if (names.Length > 0) TaskCenter.BuildSteps(task, names);
-                return;
-            }
-            if (raw.StartsWith("@step|", StringComparison.Ordinal))
-            {
-                var f = raw[6..].Split('|', 4);
-                if (f.Length >= 4 && int.TryParse(f[0], out var idx) && int.TryParse(f[1], out var state)
-                    && TryReadProgress(f[2], out var spct))
-                {
-                    TaskCenter.Step(task, idx, state, spct, f.Length > 3 ? f[3] : "");
-                }
-                return;
-            }
-            if (raw.StartsWith("@stat|", StringComparison.Ordinal))
-            {
-                var f = raw[6..].Split('|', 4);
-                if (f.Length >= 4 && TryReadProgress(f[0], out var overall))
-                {
-                    var speed = TryReadProgress(f[1], out var sp) ? sp : 0;
-                    TaskCenter.Stats(task, speed, "");
-                    TaskCenter.Progress(task, overall, task.Detail);
-                }
-                return;
-            }
-            var parts = raw.Split('|', 2);
-            if (parts.Length == 2 && TryReadProgress(parts[0], out var pct) && pct > 0)
-            {
-                TaskCenter.ResetDownloadStats(task);
-                TaskCenter.Progress(task, pct, parts[1]);
-            }
-        });
-        BackendResult result;
-        try
-        {
-            result = await App.Backend.InstallVersionAsync(v.Id, kind, loaderVersion, progress, api is not null,
-                instanceName, api?.VersionId ?? "", folder, api?.ProjectId ?? "", task.Id);
-        }
-        catch (Exception ex)
-        {
-            TaskCenter.Fail(task, ex.Message);
-            return;
-        }
-        if (result.Ok)
-        {
-            TaskCenter.Complete(task, result.Message ?? "安装完成");
-            await SyncInstalledAsync();
-        }
-        else TaskCenter.Fail(task, result.Message, result.Failure);
-    }
-
-    private static bool TryReadProgress(string text, out double value) =>
-        double.TryParse(text, System.Globalization.NumberStyles.Float,
-            System.Globalization.CultureInfo.InvariantCulture, out value);
 
     private static ScrollViewer? FindScrollViewer(DependencyObject? root)
     {

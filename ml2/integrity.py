@@ -7,7 +7,7 @@ import shutil
 import uuid
 from pathlib import Path, PurePosixPath
 
-_verified = {}
+_verified = set()
 
 
 def valid_file(path: Path, sha1: str = "", size: int = 0, quick: bool = False) -> bool:
@@ -25,13 +25,21 @@ def valid_file(path: Path, sha1: str = "", size: int = 0, quick: bool = False) -
         if quick and size > 0:
             return True
         if sha1:
-            key = (str(path.resolve()), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_ino, sha1.lower())
-            if key not in _verified:
-                with path.open("rb") as stream:
-                    digest = hashlib.sha1()
-                    for chunk in iter(lambda: stream.read(1024 * 1024), b""): digest.update(chunk)
-                    _verified[key] = digest.hexdigest() == sha1.lower()
-            return _verified[key]
+            # 同名资源索引可能在一次安装中被多次替换。Windows 的创建时间不随写入变化，
+            # 等长写入也可能有相同的修改时间。JSON 每次重读，避免按过期结果恢复或覆盖索引。
+            cacheable = path.suffix.lower() != ".json"
+            if cacheable:
+                key = (str(path.resolve()), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_ino, sha1.lower())
+                if key in _verified:
+                    return True
+            with path.open("rb") as stream:
+                digest = hashlib.sha1()
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            valid = digest.hexdigest() == sha1.lower()
+            if cacheable and valid:
+                _verified.add(key)
+            return valid
         return stat.st_size > 0
     except OSError:
         return False

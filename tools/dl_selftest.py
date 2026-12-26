@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import socket
 import sys
 import tempfile
 import threading
@@ -60,6 +59,13 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
         except ConnectionError:
             # 分段探测后，客户端可以主动关闭单连接响应。
+            pass
+
+    def handle(self):
+        try:
+            super().handle()
+        except ConnectionError:
+            # On Windows aborted range requests may also reset the next header read.
             pass
 
     def do_GET(self):
@@ -115,8 +121,11 @@ srv.daemon_threads = True
 port = srv.server_address[1]
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 base = f"http://127.0.0.1:{port}"
-tmp = Path(tempfile.mkdtemp(prefix="dl-selftest-"))
-sha = lambda b: hashlib.sha256(b).hexdigest()
+# All test URLs belong to this loopback fixture. Exercise the direct connection
+# pool in this process and its dlworker subprocesses, even with a system proxy.
+os.environ["MEOW_PROXY_MODE"] = "direct"
+workspace = tempfile.TemporaryDirectory(prefix="dl-selftest-")
+tmp = Path(workspace.name)
 
 # 1) 单线程连下 30 个小文件：应该复用同一条连接
 stats.update(conns=0, reqs=0)
@@ -163,6 +172,19 @@ try:
 except Exception:
     raised = True
 T("truncated response raises, no half file left", raised and not dest.exists() and not dest.with_name(dest.name + ".part").exists())
+
+# 摘要校验失败时，即使大小匹配也不能覆盖已有文件。
+dest = tmp / "hash.bin"
+dest.write_bytes(b"existing")
+try:
+    net._download(f"{base}/small/1", dest, sha256="0" * 64, size=len(SMALL[1]))
+    raised = False
+except RuntimeError:
+    raised = True
+T("bad SHA-256 preserves destination and clears partial file",
+  raised and dest.read_bytes() == b"existing" and not dest.with_name(dest.name + ".part").exists())
+net._download(f"{base}/small/1", dest, sha256=hashlib.sha256(SMALL[1]).hexdigest())
+T("valid SHA-256 replaces the old file", dest.read_bytes() == SMALL[1])
 
 # 7) 大文件按块下载，下载线程复用连接。
 stats.update(conns=0, reqs=0, ranges=0)
@@ -225,6 +247,28 @@ ok = all((mc / "libraries" / "lib" / f"{i}.jar").read_bytes() == SMALL[i] for i 
 T("install_vanilla downloads 25 libraries in parallel, all intact", ok)
 T("library progress ends at total", any(p == ("libraries", 25, 25) for p in prog), str(prog[-3:]))
 
+# 下载子进程的清理逻辑也应只操作 .part，不得删除之前的目标文件。
+target = tmp / "worker" / "旧文件.jar"
+target.parent.mkdir()
+target.write_bytes(b"previous version")
+events = []
+completed = []
+errors = []
+job = dict(url=f"{base}/small/3", dest=target, size=len(SMALL[3]), sha1="0" * 40)
+with patch.dict(os.environ, PYTHONIOENCODING="ascii"):
+    failed_jobs = net.download_jobs_multi([job], events.append, completed.append,
+                                          procs=1, on_fail=lambda path, err: errors.append(path))
+T("failed worker preserves existing file and reports the correct path",
+  failed_jobs == 1 and not completed and errors == [str(target)] and target.is_file()
+  and target.read_bytes() == b"previous version" and not target.with_name(target.name + ".part").exists())
+job["sha1"] = hashlib.sha1(SMALL[3]).hexdigest().upper()
+with patch.dict(os.environ, PYTHONIOENCODING="ascii"):
+    failed_jobs = net.download_jobs_multi([job], events.append, completed.append, procs=1)
+T("worker publishes a verified replacement exactly once",
+  failed_jobs == 0 and completed == [str(target)] and target.read_bytes() == SMALL[3])
+
 srv.shutdown()
+srv.server_close()
+workspace.cleanup()
 print("ALL PASS" if failed == 0 else f"{failed} FAILED")
 sys.exit(0 if failed == 0 else 1)

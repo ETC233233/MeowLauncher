@@ -36,6 +36,8 @@ public sealed partial class AccountPage : Page
     private bool _loadingPerms;
     private bool _applyingPerms;
     private string _permsAccountKey = "";
+    private FrameworkElement? _staticSkinPreview;
+    private bool _staticSkinQueued;
 
     private sealed class FriendActionRequest
     {
@@ -83,6 +85,7 @@ public sealed partial class AccountPage : Page
     public AccountPage()
     {
         InitializeComponent();
+        SkinPreviewFigure.PreviewUnavailable += QueueStaticSkinPreview;
         Unloaded += (_, _) => SetFriendsAutoRefresh(false);
         // 展示台高度跟页面宽度分档（宽窗给满，窄窗收窄，避免把下面的单选与披风挤出视口）。
         SizeChanged += (_, e) => UpdateSkinLayout(e.NewSize.Width);
@@ -999,7 +1002,7 @@ public sealed partial class AccountPage : Page
         panel.Children.Add(status);
         panel.Children.Add(new TextBlock
         {
-            Text = "授权码 15 分钟内有效，登录成功后会切换到该账户。",
+            Text = $"授权码有效期约为 {Math.Max(1, Math.Ceiling(start.ExpiresInSeconds / 60.0))} 分钟，登录成功后会切换到该账户。",
             FontSize = 11.5,
         });
 
@@ -1066,12 +1069,13 @@ public sealed partial class AccountPage : Page
     private async Task PollMicrosoftAsync(MicrosoftStartResult start, TextBlock status,
         ContentDialog dialog, CancellationToken token, Action<string> onSuccess)
     {
-        var deadline = DateTime.UtcNow.AddSeconds(Math.Max(60, start.ExpiresInSeconds));
-        await Task.Delay(500, token);
-        while (!token.IsCancellationRequested && DateTime.UtcNow < deadline)
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(Math.Max(1, start.ExpiresInSeconds));
+        var schedule = new DevicePollSchedule(start.IntervalSeconds, deadline);
+        while (await schedule.WaitAsync(token))
         {
-            await Task.Delay(TimeSpan.FromSeconds(Math.Max(3, start.IntervalSeconds)), token);
-            var poll = await App.Backend.PollMicrosoftAsync(start.DeviceCode);
+            var poll = await App.Backend.PollMicrosoftAsync(start.DeviceCode, cancellationToken: token);
+            token.ThrowIfCancellationRequested();
+            if (poll.SlowDown) schedule.SlowDown();
             if (poll.Pending)
             {
                 status.DispatcherQueue.TryEnqueue(() => status.Text = "等待授权完成...");
@@ -1454,6 +1458,68 @@ public sealed partial class AccountPage : Page
         Motion.Settle(RootView);
     }
 
+    // Do not modify the renderer's native tree. Reuse the same static
+    // SkinHeadView that paints actual account avatars throughout the UI, as a
+    // separate sibling under SkinStage. A label is shown only after it has
+    // actually rendered a valid local skin, not merely because the file exists.
+    private void QueueStaticSkinPreview()
+    {
+        if (_staticSkinQueued) return;
+        _staticSkinQueued = true;
+        if (!DispatcherQueue.TryEnqueue(() =>
+        {
+            _staticSkinQueued = false;
+            RefreshStaticSkinPreview();
+        }))
+            _staticSkinQueued = false;
+    }
+
+    private void RefreshStaticSkinPreview()
+    {
+        if (!IsLoaded || SkinView.Visibility != Visibility.Visible || !SkinPreviewFigure.IsUnavailable
+            || SkinStage.Child is not Grid stage) return;
+        if (_staticSkinPreview is not null)
+        {
+            stage.Children.Remove(_staticSkinPreview);
+            _staticSkinPreview = null;
+        }
+        SkinPreviewFigure.Visibility = Visibility.Visible; // existing truthful error while awaiting actual image
+        var path = SkinPreviewFigure.SkinPath;
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
+
+        var head = new SkinHeadView
+        {
+            Width = 144, Height = 144, SkinPath = path,
+            UseDefaultWhenMissing = false, IsHitTestVisible = false,
+        };
+        var panel = new StackPanel
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Spacing = 16, Opacity = 0, IsHitTestVisible = false,
+        };
+        panel.Children.Add(head);
+        panel.Children.Add(new TextBlock
+        {
+            Text = "3D 预览不可用 · 本地皮肤头像（静态）",
+            FontSize = 12, TextWrapping = TextWrapping.Wrap,
+            TextAlignment = TextAlignment.Center, MaxWidth = 260,
+            Foreground = PagePalette.ThemeBrush("AppText3Brush"),
+        });
+        head.PreviewRendered += (_, _) =>
+        {
+            if (!ReferenceEquals(_staticSkinPreview, panel) || !IsLoaded
+                || SkinView.Visibility != Visibility.Visible
+                || !string.Equals(SkinPreviewFigure.SkinPath, path, StringComparison.OrdinalIgnoreCase)) return;
+            SkinPreviewFigure.Visibility = Visibility.Collapsed;
+            panel.Opacity = 1;
+            App.Trace("[SkinViewer3D] 已显示实际本地皮肤静态头像（非交互 3D）");
+        };
+        _staticSkinPreview = panel;
+        // Keep the existing refresh button above the preview.
+        stage.Children.Insert(Math.Min(1, stage.Children.Count), panel);
+    }
+
     private void ShowSkinView(bool show)
     {
         SetFriendsAutoRefresh(false);
@@ -1466,7 +1532,13 @@ public sealed partial class AccountPage : Page
         HeaderBackButton.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         CrumbRoot.FontWeight = show ? Microsoft.UI.Text.FontWeights.Normal : Microsoft.UI.Text.FontWeights.SemiBold;
         CrumbRoot.Opacity = show ? 0.72 : 1;
-        if (show) Motion.Settle(SkinView);
+        if (show)
+        {
+            App.Trace("[SkinViewer3D] Showing skin view");
+            Motion.Settle(SkinView);
+            App.Trace("[SkinViewer3D] Skin view motion started");
+            SkinPreviewFigure.StartPreview();
+        }
         else Motion.Settle(RootView);
     }
 

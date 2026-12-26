@@ -11,6 +11,7 @@ using MeowLauncher.WinUI.Services;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
@@ -34,7 +35,6 @@ public sealed partial class HomePage : Page
     private const double BoardMaxWidth = 960;
     private const double BoardPageMargin = 24;
     private const double BoardSquareThreshold = 940;
-    private const double BoardNarrowRowHeight = 165;
     private int _instanceTierW = 2;
     private int _instanceTierH = 2;
 
@@ -180,6 +180,7 @@ public sealed partial class HomePage : Page
             ApplyContinueResponsive();
             PushSafeArea();
         });
+        ScreenHost.SizeChanged += (_, _) => DispatcherQueue.TryEnqueue(ApplyBoardViewportSize);
         ContinueScreen.RenderTransform = _continueShift;
         BoardScreen.RenderTransform = _boardShift;
         ScreenHost.PointerPressed += ScreenHost_PointerPressed;
@@ -336,6 +337,9 @@ public sealed partial class HomePage : Page
         LayoutButton.Visibility = Visibility.Visible;
         LayoutButton.Opacity = onBoard ? 1 : 0;
         LayoutButton.IsHitTestVisible = onBoard;
+        LayoutButton.IsEnabled = onBoard;
+        LayoutButton.IsTabStop = onBoard;
+        AutomationProperties.SetAccessibilityView(LayoutButton, onBoard ? AccessibilityView.Content : AccessibilityView.Raw);
         BoardFooter.Visibility = Visibility.Visible;
         BoardFooter.Opacity = onBoard ? 1 : 0;
         BoardFooter.IsHitTestVisible = onBoard;
@@ -346,6 +350,8 @@ public sealed partial class HomePage : Page
         TabBoardText.Text = "组件板";
         var onContinue = _simpleMode && _screen == 0;
         var onBoardTab = !_simpleMode || _screen == 1;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(TabContinue, onContinue ? "已选中" : "");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(TabBoard, onBoardTab ? "已选中" : "");
         // 与设置 / 获取 / 实例页同一套分段标签：平时透明，选中为浅色胶囊 + 加粗
         var selectedFill = (Brush)Application.Current.Resources["AppNavSelectedBrush"];
         var idleText = (Brush)Application.Current.Resources["AppText2Brush"];
@@ -622,7 +628,7 @@ public sealed partial class HomePage : Page
         var resolved = InstanceSelection.Resolve(snapshot, App.MainWindow?.Preferences);
         _continueSelectedId = resolved?.Id ?? "";
 
-        var current = resolved ?? snapshot.Current;
+        var current = resolved;
         var cover = ResolveContinueCover(snapshot, current);
         ContinueCover.Source = cover;
         if (current is null)
@@ -828,11 +834,11 @@ public sealed partial class HomePage : Page
         var version = _snapshot?.Versions.FirstOrDefault(v =>
             string.Equals(v.Id, id, StringComparison.OrdinalIgnoreCase)
             && (root.Length == 0 || string.Equals(v.Root, root, StringComparison.OrdinalIgnoreCase)));
-        if (InstanceSelection.Same(version, _snapshot?.Current)) return;
+        if (InstanceSelection.Same(version, _snapshot?.Current) && version?.HasNestedDirectory() != true) return;
         if (version is null) return;
         try
         {
-            var (ok, message) = await InstanceSelection.SelectAsync(version);   // 乐观更新 + 写后端 + 失败回滚，都在服务里
+            var (ok, message) = await InstanceSelection.SelectAsync(version);
             if (!ok) { ShowToast(InfoBarSeverity.Warning, "切换失败", message); return; }
             ShowToast(InfoBarSeverity.Success, "已切换", $"当前实例已切到 {id}");
         }
@@ -1028,9 +1034,12 @@ public sealed partial class HomePage : Page
         if (string.IsNullOrWhiteSpace(versionId) || _launching) return;
         var version = InstanceSelection.Resolve(_snapshot, App.MainWindow?.Preferences);
         if (version?.Id != versionId || (targetRoot.Length > 0 && !string.Equals(version?.Root, targetRoot, StringComparison.OrdinalIgnoreCase)))
-            version = _snapshot?.Versions.FirstOrDefault(v =>
-                string.Equals(v.Id, versionId, StringComparison.OrdinalIgnoreCase)
-                && (targetRoot.Length == 0 || string.Equals(v.Root, targetRoot, StringComparison.OrdinalIgnoreCase)));
+            version = InstanceSelection.Find(_snapshot, versionId, targetRoot);
+        if (version is null || version.HasNestedDirectory())
+        {
+            ShowToast(InfoBarSeverity.Warning, "无法启动", version is null ? "请在实例管理中重新选择可用实例。" : VersionInfo.NestedHint);
+            return;
+        }
         var root = string.IsNullOrWhiteSpace(targetRoot) ? version?.Root ?? "" : targetRoot;
         if (GameSessions.IsRunning(versionId, root))
         {
@@ -1062,6 +1071,8 @@ public sealed partial class HomePage : Page
 
             // --launch 在同一进程内校验并按需补全，Horizon 由原生工具检查资源。
             if (TaskCenter.IsCancelled(task.Id)) return;
+            if (!string.IsNullOrWhiteSpace(root))
+                task.LaunchTarget = (versionId, root, DateTimeOffset.Now);
             var result = await App.Backend.LaunchAsync(versionId, progress, root: root, taskId: task.Id);
             if (TaskCenter.IsCancelled(task.Id)) return;
             if (result.Ok)
@@ -1439,6 +1450,16 @@ public sealed partial class HomePage : Page
 
     private void ContinueScreen_SizeChanged(object sender, SizeChangedEventArgs e) => ApplyContinueResponsive();
 
+    private void ApplyBoardViewportSize()
+    {
+        // Footer visibility changes during layout editing can change the viewport
+        // without changing the Page's outer size.
+        if (!IsLoaded) return;
+        ApplyResponsiveColumns();
+        if (ScreenHost.Clip is RectangleGeometry clip)
+            clip.Rect = new Rect(0, 0, ScreenHost.ActualWidth, Math.Max(1, ScreenHost.ActualHeight));
+    }
+
     /// <summary>
     /// B 组件板几何：宽档限宽 960、4 列 228 方块；窄档内容区不足 940 时保持 4 列，
     /// 列宽自然收窄、行高固定 165，绝不降成 3 列。
@@ -1459,13 +1480,9 @@ public sealed partial class HomePage : Page
         ContinueStack.HorizontalAlignment = HorizontalAlignment.Center;
         BoardFooter.Width = gridWidth;
         BoardFooter.HorizontalAlignment = HorizontalAlignment.Center;
-        // 方形优先：用整页高度扣掉页头/页脚/行距，给 3 行留出空间；矮窗才收到 165。
-        var footerHeight = BoardFooter.ActualHeight > 0 ? BoardFooter.ActualHeight : 40;
-        var availableHeight = ActualHeight - 12 - 44 - 16 - footerHeight;
-        var fitByHeight = availableHeight > 0
-            ? (availableHeight - CellSpacing * (MaxRows - 1)) / MaxRows
-            : square;
-        var rowHeight = Math.Min(square, Math.Max(BoardNarrowRowHeight, fitByHeight));
+        // The body already excludes page padding, header and footer. Using
+        // the page's outer height estimate clips the third row in short windows.
+        var rowHeight = HomeWidgetLayout.BoardRowHeight(square, ScreenHost.ActualHeight, CellSpacing, MaxRows);
         if (!force && Math.Abs(gridWidth - _boardWidth) < 0.5 && Math.Abs(rowHeight - _boardRowHeight) < 0.5) return;
         _boardWidth = gridWidth;
         _boardRowHeight = rowHeight;
@@ -1535,9 +1552,6 @@ public sealed partial class HomePage : Page
             case "instance":
                 _instanceTierW = w;
                 _instanceTierH = h;
-                ShowTier(InstanceTier1, w == 1 && h == 1);
-                ShowTier(InstanceTier2, w == 2 && h == 1);
-                ShowTier(InstanceTier4, w == 2 && h == 2);
                 ApplyInstanceEmptyTier();
                 ApplyInstanceCta();
                 break;
@@ -1966,6 +1980,8 @@ public sealed partial class HomePage : Page
     private void ToggleLayoutEditingCore()
     {
         _editMode = !_editMode;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(LayoutButton, _editMode ? "已选中" : "");
+        AutomationProperties.SetName(LayoutButton, _editMode ? "完成布局编辑" : "切换布局编辑");
         LayoutButtonText.Text = _editMode ? "完成" : "编辑";
         LayoutIcon.Glyph = _editMode ? "\uE73E" : "\uE70F";
         ApplyLayoutButtonChrome(ActualWidth >= 820);
@@ -2077,7 +2093,11 @@ public sealed partial class HomePage : Page
         ShowToast(InfoBarSeverity.Success, "已恢复默认", "小组件已恢复默认排布。");
     }
 
-    private void LayoutButton_Click(object sender, RoutedEventArgs e) => ToggleLayoutEditing();
+    private void LayoutButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_simpleMode && _screen != 1) return;
+        ToggleLayoutEditing();
+    }
 
     private void PrevPage_Click(object sender, RoutedEventArgs e)
     {
@@ -2128,9 +2148,10 @@ public sealed partial class HomePage : Page
         var editing = _editMode;
         LayoutButton.Width = editing ? (showText ? 76 : 36) : 36;
         LayoutButton.Padding = editing && showText ? new Thickness(14, 0, 14, 0) : new Thickness(0);
-        LayoutButton.Background = editing
-            ? ResBrush("AppAccentBrush", Color.FromArgb(255, 47, 163, 90))
-            : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        if (editing)
+            LayoutButton.Background = ResBrush("AppAccentBrush", Color.FromArgb(255, 47, 163, 90));
+        else
+            LayoutButton.ClearValue(Control.BackgroundProperty); // restore the style's themed, visible chip surface
         LayoutButtonText.Visibility = editing && showText ? Visibility.Visible : Visibility.Collapsed;
         LayoutButtonText.Foreground = ResBrush("AppAccentTextBrush", Microsoft.UI.Colors.White);
     }
@@ -2278,7 +2299,6 @@ public sealed partial class HomePage : Page
 
         // 没有可启动实例时，真实卡整块换成空态：虚化封面 + 两个动作，不置灰、不假装能启动。
         var empty = !canLaunch;
-        InstanceEmpty.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
         if (empty)
         {
             InstanceEmptyCover.Source = cover;
@@ -2300,9 +2320,16 @@ public sealed partial class HomePage : Page
     private void ApplyInstanceEmptyTier()
     {
         var empty = _snapshot is not null && _snapshot.Current is null;
-        ShowTier(InstanceEmpty1, empty && _instanceTierW == 1 && _instanceTierH == 1);
-        ShowTier(InstanceEmpty2, empty && _instanceTierW == 2 && _instanceTierH == 1);
-        ShowTier(InstanceEmpty4, empty && _instanceTierW == 2 && _instanceTierH == 2);
+        var panel = HomeWidgetLayout.InstancePanelFor(_instanceTierW, _instanceTierH, empty);
+        // Occupied tiers and empty tiers share the same visual cell. Collapse
+        // the other family rather than painting translucent empty content on it.
+        ShowTier(InstanceTier1, panel == InstancePanel.One);
+        ShowTier(InstanceTier2, panel == InstancePanel.Two);
+        ShowTier(InstanceTier4, panel == InstancePanel.Four);
+        ShowTier(InstanceEmpty, panel is InstancePanel.EmptyOne or InstancePanel.EmptyTwo or InstancePanel.EmptyFour);
+        ShowTier(InstanceEmpty1, panel == InstancePanel.EmptyOne);
+        ShowTier(InstanceEmpty2, panel == InstancePanel.EmptyTwo);
+        ShowTier(InstanceEmpty4, panel == InstancePanel.EmptyFour);
     }
 
     // 当前实例自己的截图：同一实例 30 秒内复用结果，避免每次快照刷新都起一次后台进程。
@@ -2604,6 +2631,7 @@ public sealed partial class HomePage : Page
         RecentOneName.Text = first?.Id ?? "还没有启动记录";
         RecentOneAgo.Text = first?.AgoText ?? "";
 
+        RecentList.Visibility = recent.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         RecentEmpty.Visibility = recent.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
         foreach (var version in recent)

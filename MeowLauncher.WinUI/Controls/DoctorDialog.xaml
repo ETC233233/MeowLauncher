@@ -1,0 +1,42 @@
+<ContentDialog
+    x:Class="MeowLauncher.WinUI.Controls.DoctorDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Meow Doctor"
+    PrimaryButtonText="复制报告" IsPrimaryButtonEnabled="False"
+    SecondaryButtonText="重新检查" IsSecondaryButtonEnabled="False"
+    CloseButtonText="关闭" DefaultButton="Close"
+    PrimaryButtonClick="Copy_Click" SecondaryButtonClick="Rescan_Click">
+    <StackPanel Spacing="10">
+        <TextBlock x:Name="InstanceName" FontWeight="SemiBold" TextWrapping="Wrap" />
+        <ProgressBar x:Name="Scanning" IsIndeterminate="True" />
+        <TextBlock x:Name="SummaryText" Text="正在检查本地日志和 Mod 依赖…"
+                   AutomationProperties.LiveSetting="Polite" FontSize="16"
+                   FontWeight="SemiBold" TextWrapping="Wrap" />
+        <TextBlock x:Name="ScopeText" TextWrapping="Wrap" FontSize="12"
+                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+        <ScrollViewer x:Name="ResultsScroll" MaxHeight="310" VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
+            <ItemsControl x:Name="FindingsList" Margin="0,0,12,0">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                CornerRadius="8" Padding="12" Margin="0,0,0,6">
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="{Binding Title}" TextWrapping="Wrap" FontWeight="SemiBold"
+                                           IsTextSelectionEnabled="True" />
+                                <TextBlock Text="{Binding Advice}" TextWrapping="Wrap" FontSize="12"
+                                           IsTextSelectionEnabled="True"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+        <TextBlock Text="仅在本机读取，未修改文件。结果仅供排查，分享前请核对 Mod 文件名。"
+                   FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+        <TextBlock x:Name="CopyStatus" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"
+                   FontSize="12" TextWrapping="Wrap" />
+    </StackPanel>
+</ContentDialog>

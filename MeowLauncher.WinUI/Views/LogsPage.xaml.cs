@@ -47,7 +47,8 @@ public sealed partial class LogsPage : Page
     private readonly ObservableCollection<LogLine> _visible = new();
     private readonly DispatcherTimer _followTimer = new() { Interval = TimeSpan.FromSeconds(2) };
     private List<LogLine> _all = new();
-    private List<string> _raw = new();
+    private int _request;
+    private VersionInfo? _target;
     private string _file = "";
     private string _dir = "";
     private bool _suppressFileChange;
@@ -60,32 +61,35 @@ public sealed partial class LogsPage : Page
         _followTimer.Tick += async (_, _) => await LoadAsync(_file, quiet: true);
         Switcher.Switched += (VersionInfo picked) =>
         {
-            _ = LoadAsync(string.IsNullOrWhiteSpace(_file) ? null : _file);
+            _target = picked;
+            Switcher.Label = picked.Id;
+            _ = LoadAsync(null);
         };
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
-        if (e.Parameter is string requested && !string.IsNullOrWhiteSpace(requested))
-        {
-            _file = requested.EndsWith(".log", StringComparison.OrdinalIgnoreCase)
-                ? requested
-                : requested + ".log";
-        }
-        _ = LoadAsync(string.IsNullOrWhiteSpace(_file) ? null : _file);
+        _target = e.Parameter as VersionInfo ?? App.MainWindow?.Snapshot?.Current;
+        Switcher.Label = _target?.Id ?? "";
+        _file = "";
+        _ = LoadAsync(null);
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         base.OnNavigatedFrom(e);
         _followTimer.Stop();
+        ++_request;
+        _loading = false;
     }
 
     private async Task LoadAsync(string? file, bool quiet = false)
     {
-        if (_loading) return;
+        if (quiet && _loading) return;
+        var request = ++_request;
         _loading = true;
+        _file = file ?? "";
         if (!quiet)
         {
             LoadingPanel.Visibility = Visibility.Visible;
@@ -95,9 +99,19 @@ public sealed partial class LogsPage : Page
         }
         try
         {
-            var result = await App.Backend.GetLogsAsync(file);
+            var result = await App.Backend.GetLogsAsync(file, _target?.Id, _target?.Root);
+            if (request != _request) return;
+            _suppressFileChange = true;
+            try
+            {
+                FileBox.ItemsSource = result.Files;
+                FileBox.SelectedItem = result.Files.FirstOrDefault(f => f.Name == result.File);
+            }
+            finally { _suppressFileChange = false; }
             if (!result.Ok)
             {
+                ClearLines();
+                _dir = result.Dir;
                 ShowMessage("\uE783", "读取日志失败", result.Message, showRetry: true);
                 SummaryText.Text = "读取失败";
                 return;
@@ -109,12 +123,6 @@ public sealed partial class LogsPage : Page
                 ? $"最近 {result.Lines.Count} 行"
                 : $"{result.Lines.Count} 行";
 
-            _suppressFileChange = true;
-            FileBox.ItemsSource = result.Files;
-            FileBox.SelectedItem = result.Files.FirstOrDefault(f => f.Name == result.File);
-            _suppressFileChange = false;
-
-            _raw = result.Lines;
             _all = result.Lines.Select(line => new LogLine { Text = line, Brush = ColorFor(line) }).ToList();
             ApplyFilter();
 
@@ -125,15 +133,27 @@ public sealed partial class LogsPage : Page
         }
         catch (Exception ex)
         {
+            if (request != _request) return;
+            ClearLines();
             ShowMessage("\uE783", "读取日志失败", Diagnostics.FriendlyMessage(ex), showRetry: true);
             SummaryText.Text = "读取失败";
         }
         finally
         {
-            _loading = false;
-            LoadingPanel.Visibility = Visibility.Collapsed;
-            RefreshButton.IsEnabled = true;
+            if (request == _request)
+            {
+                _loading = false;
+                LoadingPanel.Visibility = Visibility.Collapsed;
+                RefreshButton.IsEnabled = true;
+            }
         }
+    }
+
+    private void ClearLines()
+    {
+        _all.Clear();
+        _visible.Clear();
+        _dir = "";
     }
 
     private void ApplyFilter()
@@ -211,7 +231,7 @@ public sealed partial class LogsPage : Page
 
     private void Filter_Changed(object sender, SelectionChangedEventArgs e)
     {
-        if (_all.Count > 0) ApplyFilter();
+        if (!_loading && _all.Count > 0) ApplyFilter();
     }
 
     private void Follow_Toggled(object sender, RoutedEventArgs e)

@@ -96,6 +96,41 @@ class InstallTest(unittest.TestCase):
         index = self.events[0].split("|", 1)[1].split(";").index("检查游戏文件")
         self.assertTrue(self.events[-1].startswith(f"@step|{index}|3|"))
 
+    def test_failed_default_download_retries_under_same_name(self):
+        self.transfer.side_effect = OSError("offline")
+        with self.assertRaises(OSError):
+            self.install()
+        self.assertFalse((self.versions / "26.3").exists())
+        self.transfer.side_effect = self.download
+        self.assertTrue(self.install()["ok"])
+        self.assertEqual((self.versions / "26.3/26.3.jar").read_bytes(), b"jar")
+
+    def test_final_verification_failure_never_publishes_and_both_names_retry(self):
+        for custom in ("", "named"):
+            public = custom or "26.3"
+            with self.subTest(public=public):
+                def interrupt(mc, stage, ui):
+                    self.assertFalse((self.versions / public).exists())
+                    self.assertNotIn(stage, [r["id"] for r in sidecar.scan_versions(mc, {})])
+                    raise RuntimeError("verify interrupted")
+                with patch.object(sidecar, "_fill_install_gaps", side_effect=interrupt):
+                    with self.assertRaisesRegex(RuntimeError, "verify interrupted"):
+                        self.install(custom_name=custom)
+                self.assertFalse((self.versions / public).exists())
+                self.assertTrue(self.install(custom_name=custom)["ok"])
+                self.assertEqual((self.versions / public / f"{public}.jar").read_bytes(), b"jar")
+
+    def test_late_destination_collision_keeps_existing_content(self):
+        def create_competing(mc, stage, ui):
+            concurrent = self.versions / "concurrent"
+            concurrent.mkdir()
+            (concurrent / "world.dat").write_bytes(b"world")
+        with patch.object(sidecar, "_fill_install_gaps", side_effect=create_competing):
+            with self.assertRaises(FileExistsError):
+                self.install(custom_name="concurrent")
+        self.assertEqual((self.versions / "concurrent/world.dat").read_bytes(), b"world")
+        self.assertFalse((self.versions / "concurrent/concurrent.json").exists())
+
     def test_download_failure_does_not_publish_or_move_original(self):
         base = self.versions / "26.3"
         base.mkdir(parents=True)
@@ -211,6 +246,33 @@ class InstallTest(unittest.TestCase):
                 path.write_bytes(pinned)
                 raise RuntimeError("prepare failed")
         self.assertEqual(path.read_bytes(), old)
+
+    def freeze_index_stats(self, path):
+        # Same-size rewrites can share all the file identity/time fields on Windows.
+        initial = path.stat()
+        real_stat = Path.stat
+
+        def stat(file, *args, **kwargs):
+            return initial if file == path else real_stat(file, *args, **kwargs)
+
+        self.enterContext(patch.object(Path, "stat", stat))
+
+    def test_horizon_rollback_with_identical_file_stats(self):
+        path, old, pinned = self.prepare_indexes()
+        self.freeze_index_stats(path)
+        with net.preserve_asset_index(self.mc, self.meta):
+            path.write_bytes(pinned)
+        self.assertEqual(path.read_bytes(), old)
+
+    def test_horizon_does_not_restore_over_same_stat_concurrent_update(self):
+        path, _, pinned = self.prepare_indexes()
+        newer = b'{"objects":{},"v":3}'
+        self.freeze_index_stats(path)
+        with net.preserve_asset_index(self.mc, self.meta):
+            path.write_bytes(pinned)
+            self.assertTrue(net.valid_file(path, self.meta["assetIndex"]["sha1"]))
+            path.write_bytes(newer)
+        self.assertEqual(path.read_bytes(), newer)
 
     def test_horizon_preserves_another_writers_index(self):
         path, _, pinned = self.prepare_indexes()

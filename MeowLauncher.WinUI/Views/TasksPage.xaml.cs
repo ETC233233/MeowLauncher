@@ -281,6 +281,14 @@ public sealed partial class TasksPage : Page
     }
 
 
+    private async void RetryInstall_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string id }) return;
+        var failed = TaskCenter.Entries.FirstOrDefault(task => task.Id == id);
+        if (failed?.TakeInstallRetry() is { } request)
+            await VersionInstallTasks.RunAsync(request);
+    }
+
     private void Cancel_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: string id }) return;
@@ -309,9 +317,17 @@ public sealed partial class TasksPage : Page
         if (pid <= 0) return;
 
         var row = GameSessions.Running.FirstOrDefault(item => item.Pid == pid);
+        if (row is null) return;
         button.IsEnabled = false;
         try
         {
+            var confirm = new ContentDialog
+            {
+                XamlRoot = XamlRoot, Title = "结束游戏进程？",
+                Content = $"强制结束「{row.Version}」可能丢失未保存的进度。建议先在游戏内退出。",
+                PrimaryButtonText = "结束进程", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close,
+            };
+            if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
             var result = await LaunchWatcher.StopAsync(pid, row?.Version ?? "", row?.Root ?? "");
             if (!result.Ok) ShowToast(InfoBarSeverity.Error, "结束失败", result.Message);
             await GameSessions.RefreshAsync();
@@ -365,6 +381,20 @@ public sealed partial class TasksPage : Page
         {
             TaskCenter.MarkRead(TaskCenter.Notifications.FirstOrDefault(item => item.Id == id));
         }
+    }
+
+    private async void Doctor_Click(object sender, RoutedEventArgs e)
+    {
+        if (!BuildInfo.DoctorPreviewEnabled) return;
+        if (sender is not Button { Tag: string id }) return;
+        var entry = TaskCenter.Entries.FirstOrDefault(item => item.Id == id);
+        if (entry?.LaunchTarget is not { } target || entry.Failure is not { } failure) return;
+        var dialog = new DoctorDialog(target.Version, target.Root, (target.Started, failure.At))
+        {
+            XamlRoot = XamlRoot,
+            RequestedTheme = ActualTheme,
+        };
+        await dialog.ShowAsync();
     }
 
     private void CopyDiagnostics_Click(object sender, RoutedEventArgs e)

@@ -138,6 +138,9 @@ public sealed partial class BackendClient
 
     public async Task<BackendResult> LaunchAsync(string versionId, IProgress<string>? progress = null, string root = "", string? taskId = null)
     {
+        if (string.IsNullOrWhiteSpace(root))
+            root = App.MainWindow?.Snapshot?.Current?.Root
+                ?? GameDirectoryResolver.Resolve(App.MainWindow?.Preferences ?? AppPreferencesStore.Load()).FirstOrDefault() ?? "";
         var first = await LaunchOnceAsync(versionId, progress, root, taskId: taskId);
         if (TaskCenter.IsCancelled(taskId)) return first;
         if (first.NeedJava < 0)
@@ -146,30 +149,53 @@ public sealed partial class BackendClient
             if (path is null) return first;
             return await LaunchOnceAsync(versionId, progress, root, path, taskId);
         }
-        if (first.NeedJava > 0 && await JavaGuide.OfferInstallAsync(first.NeedJava))
+        if (first.NeedJava > 0)
         {
-            return await LaunchOnceAsync(versionId, progress, root, taskId: taskId);
+            return await JavaInstallContinuation.RetryAsync(first.NeedJava, versionId, root, JavaGuide.OfferInstallAsync,
+                () => TaskCenter.IsCancelled(taskId),
+                (id, gameRoot, path) => LaunchOnceAsync(id, progress, gameRoot, path, taskId))
+                ?? new BackendResult(false, "未继续安装 Java，游戏没有启动。");
         }
         return first;
     }
 
-    public async Task<(bool Ok, string Message)> InstallJavaAsync(int major, IProgress<string>? progress = null)
+    internal sealed record JavaPlan(string Vendor, string Label, string System);
+    internal sealed record JavaInstallResult(bool Ok, string? Path, string? Code, string Message);
+
+    internal async Task<JavaPlan> GetJavaInstallPlanAsync(int major)
     {
-        var args = $"--java-install {major}" + (progress is null ? "" : " --progress");
+        var run = await RunAsync($"--java-install-plan {major}", TimeSpan.FromSeconds(30));
+        if (!run.Success) throw new IOException(run.Error);
+        var plan = JsonSerializer.Deserialize<JavaPlan>(run.Output.Trim(), JsonOptions);
+        if (plan is null || string.IsNullOrWhiteSpace(plan.Vendor) || !Path.IsPathFullyQualified(plan.System))
+            throw new IOException("未能确定 Java 安装目录。");
+        return plan;
+    }
+
+    internal async Task<JavaInstallResult> InstallJavaAsync(int major, JavaPlan plan, string scope,
+        string directory, IProgress<string>? progress = null)
+    {
+        var choice = Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(new { vendor = plan.Vendor, scope, directory }));
+        var args = $"--java-install {major} {choice}" + (progress is null ? "" : " --progress");
         var result = await RunAsync(args, TimeSpan.FromMinutes(15), progress is null ? null : stage => progress.Report(stage));
-        if (!result.Success) return (false, result.Error);
+        if (!result.Success) return new(false, null, "backend", result.Error);
         try
         {
-            using var doc = JsonDocument.Parse(result.Output.Trim());
-            var r = doc.RootElement;
-            var ok = r.TryGetProperty("ok", out var o) && o.GetBoolean();
-            var msg = r.TryGetProperty("message", out var m) ? m.GetString() ?? "" : "";
-            return (ok, msg);
+            return JsonSerializer.Deserialize<JavaInstallResult>(result.Output.Trim(), JsonOptions)
+                ?? new(false, null, "backend", "未收到安装结果。");
         }
-        catch (Exception ex)
-        {
-            return (false, $"无法解析下载结果：{ex.Message}");
-        }
+        catch (JsonException ex) { return new(false, null, "backend", $"无法读取安装结果：{ex.Message}"); }
+    }
+
+    private async Task<BackendResult?> CheckLoaderJavaAsync(string kind, string? taskId)
+    {
+        if (!string.Equals(kind, "forge", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(kind, "neoforge", StringComparison.OrdinalIgnoreCase)) return null;
+        var scan = await GetJavaScanAsync();
+        if (!scan.Ok) return new(false, scan.Message);
+        if (scan.Items.Any(item => item.Major is 8 or 17 or 21 or 25)) return null;
+        return !TaskCenter.IsCancelled(taskId) && await JavaGuide.OfferInstallAsync(17) is not null
+            && !TaskCenter.IsCancelled(taskId) ? null : new(false, "未安装 Java，已取消加载器安装。");
     }
 
     private async Task<BackendResult> LaunchOnceAsync(string versionId, IProgress<string>? progress, string root,
@@ -209,9 +235,9 @@ public sealed partial class BackendClient
         }
     }
 
-    public async Task<BackendResult> ToggleModAsync(string file)
+    public async Task<BackendResult> ToggleModAsync(string file, string versionId, string root, string expectedRun)
     {
-        var result = await RunAsync($"--toggle-mod \"{file}\"", TimeSpan.FromSeconds(20));
+        var result = await RunAsync($"--toggle-mod \"{file}\" \"{versionId}\" \"{expectedRun}\"", TimeSpan.FromSeconds(20), gameDir: root);
         return ParseActionResult(result);
     }
 
@@ -259,9 +285,9 @@ public sealed partial class BackendClient
     }
 
     /// <summary>把本地 .zip/.jar 数据包装进某个存档的 datapacks（重名拒绝，不覆盖）。</summary>
-    public async Task<BackendResult> InstallDatapackAsync(string versionId, string save, string source)
+    public async Task<BackendResult> InstallDatapackAsync(string versionId, string save, string source, string gameRoot, string expectedRun)
     {
-        var result = await RunAsync($"--datapack-install \"{versionId}\" \"{save}\" \"{source}\"", TimeSpan.FromSeconds(60));
+        var result = await RunAsync($"--datapack-install \"{versionId}\" \"{save}\" \"{source}\" \"{expectedRun}\"", TimeSpan.FromSeconds(60), gameDir: gameRoot);
         return ParseActionResult(result);
     }
 
@@ -279,18 +305,18 @@ public sealed partial class BackendClient
         return ParseActionResult(result);
     }
 
-    public async Task<BackendResult> DeleteModAsync(string file)
+    public async Task<BackendResult> DeleteModAsync(string file, string versionId, string root, string expectedRun)
     {
-        var result = await RunAsync($"--delete-mod \"{file}\"", TimeSpan.FromSeconds(20));
+        var result = await RunAsync($"--delete-mod \"{file}\" \"{versionId}\" \"{expectedRun}\"", TimeSpan.FromSeconds(20), gameDir: root);
         return ParseActionResult(result);
     }
 
     /// <summary>导入本地资源：kind = mod / resourcepack / shaderpack / world，后端负责建目录和重名处理。</summary>
-    public async Task<BackendResult> ImportAssetAsync(string kind, string versionId, string source, string gameDir = "")
+    public async Task<BackendResult> ImportAssetAsync(string kind, string versionId, string source, string gameDir, string expectedRun)
     {
         if (string.IsNullOrWhiteSpace(source)) return new BackendResult(false, "没有选择文件。");
         var result = await RunAsync(
-            $"--import-asset \"{kind}\" \"{versionId}\" \"{source}\"",
+            $"--import-asset \"{kind}\" \"{versionId}\" \"{source}\" \"{expectedRun}\"",
             TimeSpan.FromMinutes(10), gameDir: gameDir);
         return ParseActionResult(result);
     }
@@ -640,6 +666,7 @@ public sealed partial class BackendClient
             return new InstanceLaunchSettings(ok, mem, useGlobal, memAuto, javaPath, jvm, message,
                 isolation, isolated, isoDefault)
             {
+                IsolationFixed = root.TryGetProperty("isolationFixed", out var fixedDir) && fixedDir.ValueKind == JsonValueKind.True,
                 OverrideMem = root.TryGetProperty("overrideMem", out var localMem) ? localMem.GetInt32() : mem,
                 OverrideMemAuto = root.TryGetProperty("overrideMemAuto", out var localAuto) ? localAuto.GetBoolean() : !useGlobal && memAuto,
                 GlobalMem = root.TryGetProperty("globalMem", out var globalMem) ? globalMem.GetInt32() : mem,
@@ -667,9 +694,9 @@ public sealed partial class BackendClient
         return ParseActionResult(result);
     }
 
-    public async Task<MicrosoftStartResult> StartMicrosoftAsync()
+    public async Task<MicrosoftStartResult> StartMicrosoftAsync(CancellationToken cancellationToken = default)
     {
-        var result = await RunAsync("--ms-start", TimeSpan.FromSeconds(40));
+        var result = await RunAsync("--ms-start", TimeSpan.FromSeconds(40), cancellationToken: cancellationToken);
         if (!result.Success)
         {
             return new MicrosoftStartResult(false, result.Error, "", "", "", 5, 0);
@@ -686,6 +713,9 @@ public sealed partial class BackendClient
             string uri = root.TryGetProperty("verification_uri", out var uriEl) ? uriEl.GetString() ?? "" : "";
             int interval = root.TryGetProperty("interval", out var intEl) ? intEl.GetInt32() : 5;
             int expires = root.TryGetProperty("expires_in", out var expEl) ? expEl.GetInt32() : 900;
+            if (ok && (string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(device) || expires <= 0
+                    || !Uri.TryCreate(uri, UriKind.Absolute, out var verification) || verification.Scheme != Uri.UriSchemeHttps))
+                return new MicrosoftStartResult(false, "微软返回的设备码信息不完整，请重新获取。", "", "", "", 5, 0);
             return new MicrosoftStartResult(ok, message, code, device, uri, Math.Max(3, interval), expires);
         }
         catch (Exception ex)
@@ -694,10 +724,11 @@ public sealed partial class BackendClient
         }
     }
 
-    public async Task<MicrosoftPollResult> PollMicrosoftAsync(string deviceCode, IProgress<string>? progress = null)
+    public async Task<MicrosoftPollResult> PollMicrosoftAsync(string deviceCode, IProgress<string>? progress = null,
+        CancellationToken cancellationToken = default)
     {
         var result = await RunAsync($"--ms-poll \"{deviceCode}\"" + (progress is null ? "" : " --progress"),
-            TimeSpan.FromSeconds(40), progress is null ? null : progress.Report);
+            TimeSpan.FromMinutes(5), progress is null ? null : progress.Report, cancellationToken: cancellationToken);
         if (!result.Success)
         {
             return new MicrosoftPollResult(false, false, result.Error, "");
@@ -711,7 +742,8 @@ public sealed partial class BackendClient
             bool pending = root.TryGetProperty("pending", out var pendEl) && pendEl.GetBoolean();
             string message = root.TryGetProperty("message", out var msgEl) ? msgEl.GetString() ?? "" : "";
             string name = root.TryGetProperty("name", out var nameEl) ? nameEl.GetString() ?? "" : "";
-            return new MicrosoftPollResult(ok, pending, message, name);
+            return new MicrosoftPollResult(ok, pending, message, name,
+                root.TryGetProperty("slowDown", out var slow) && slow.ValueKind == JsonValueKind.True);
         }
         catch (Exception ex)
         {
@@ -719,10 +751,14 @@ public sealed partial class BackendClient
         }
     }
 
-    public async Task<LogsResult> GetLogsAsync(string? file = null)
+    public async Task<LogsResult> GetLogsAsync(string? file = null, string? instanceId = null, string? gameRoot = null)
     {
-        var args = string.IsNullOrWhiteSpace(file) ? "--logs" : $"--logs \"{file}\"";
-        var result = await RunAsync(args, TimeSpan.FromSeconds(25));
+        if (!string.IsNullOrWhiteSpace(instanceId) && string.IsNullOrWhiteSpace(gameRoot))
+            return new LogsResult { Ok = false, Message = "无法确定此实例的游戏目录。" };
+        var args = $"--logs \"{file ?? ""}\"";
+        if (!string.IsNullOrWhiteSpace(instanceId))
+            args += $" --log-instance \"{instanceId}\"";
+        var result = await RunAsync(args, TimeSpan.FromSeconds(25), gameDir: gameRoot ?? "");
         if (!result.Success)
         {
             return new LogsResult { Ok = false, Message = result.Error };
@@ -1351,6 +1387,7 @@ public sealed partial class BackendClient
     public async Task<BackendResult> InstallInstanceLoaderAsync(string id, string kind, string version,
         string root, string apiProject = "", string apiVersion = "", IProgress<string>? progress = null, string? taskId = null)
     {
+        if (await CheckLoaderJavaAsync(kind, taskId) is { } stopped) return stopped;
         var payload = Convert.ToBase64String(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
         {
             id, kind, version, apiProject, apiVersion,
@@ -1370,6 +1407,7 @@ public sealed partial class BackendClient
             return new BackendResult(false, "没有指定要安装的版本。");
         }
 
+        if (await CheckLoaderJavaAsync(loader, taskId) is { } stopped) return stopped;
         var args = $"--install-version \"{versionId}\" {loader}";
         if (!string.IsNullOrWhiteSpace(loaderVersion)) args += $" {loaderVersion}";
         if (withPrereq) args += " --prereq";
@@ -1628,11 +1666,12 @@ public sealed partial class BackendClient
     }
 
     /// <summary>启动前检查：客户端 jar、库、资源是否齐。</summary>
-    public async Task<VerifyResult> VerifyVersionAsync(string versionId, string root = "", string? taskId = null)
+    public async Task<VerifyResult> VerifyVersionAsync(string versionId, string root = "", string? taskId = null,
+        CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(versionId))
             return new VerifyResult(false, "没有指定实例。", true, 0, 0, 0, 0, null);
-        var result = await RunAsync($"--verify-version \"{versionId}\"", TimeSpan.FromMinutes(2), gameDir: root, taskId: taskId);
+        var result = await RunAsync($"--verify-version \"{versionId}\"", TimeSpan.FromMinutes(3), gameDir: root, taskId: taskId, cancellationToken: cancellationToken);
         if (!result.Success)
             return new VerifyResult(false, result.Error, true, 0, 0, 0, 0, null);
         try
@@ -1744,9 +1783,9 @@ public sealed partial class BackendClient
         catch (JsonException) { return none; }
     }
 
-    public async Task<PacksResult?> GetPacksAsync(string versionId)
+    public async Task<PacksResult?> GetPacksAsync(string versionId, string gameRoot)
     {
-        var result = await RunAsync($"--packs \"{versionId}\"", TimeSpan.FromSeconds(25));
+        var result = await RunAsync($"--packs \"{versionId}\"", TimeSpan.FromSeconds(25), gameDir: gameRoot);
         if (!result.Success)
         {
             return new PacksResult { Ok = false, Dir = result.Error };
@@ -1814,7 +1853,7 @@ public sealed partial class BackendClient
     /// 直接崩掉（两份崩溃转储的界面线程都停在这里）。onStage 现在会在后台线程回调，调用方用 Progress&lt;T&gt; 回到界面线程。
     /// </summary>
     private Task<RunResult> RunAsync(string arguments, TimeSpan timeout, Action<string>? onStage = null, string gameDir = "",
-        string? taskId = null)
+        string? taskId = null, CancellationToken cancellationToken = default)
     {
         // Legacy instance operations also inherit the selected instance root. Global configuration,
         // directory scans and new installations retain their explicit/default directory semantics.
@@ -1840,7 +1879,7 @@ public sealed partial class BackendClient
             or "--datapack-install" or "--launch" or "--verify-version" or "--repair-version")
             gameDir = App.MainWindow?.Snapshot?.Current?.Root ?? "";
         var resolvedRoot = gameDir;
-        var taskCancellation = TaskCenter.CancellationFor(taskId);
+        var taskCancellation = taskId is null ? cancellationToken : TaskCenter.CancellationFor(taskId);
         return Task.Run(() => RunCoreAsync(arguments, timeout, onStage, resolvedRoot, taskId, taskCancellation));
     }
 
@@ -2450,6 +2489,7 @@ public sealed record InstanceLaunchSettings(bool Ok, int Mem, bool UseGlobal, bo
     string JavaPath, string Jvm, string Message, string Isolation = "follow", bool Isolated = false,
     string IsolationDefault = "auto")
 {
+    public bool IsolationFixed { get; init; }
     public int OverrideMem { get; init; } = 4096;
     public bool OverrideMemAuto { get; init; }
     public int GlobalMem { get; init; } = 4096;
@@ -2463,7 +2503,7 @@ public sealed record MicrosoftStartResult(
     bool Ok, string Message, string UserCode, string DeviceCode,
     string VerificationUri, int IntervalSeconds, int ExpiresInSeconds);
 
-public sealed record MicrosoftPollResult(bool Ok, bool Pending, string Message, string Name);
+public sealed record MicrosoftPollResult(bool Ok, bool Pending, string Message, string Name, bool SlowDown = false);
 
 public sealed record OnlineFileInfo(
     string Id, string Name, string Version, string Game, string Loader, string FileName,

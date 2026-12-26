@@ -56,9 +56,10 @@ def set_client_id(cid: str) -> None:
 
 
 class AuthError(RuntimeError):
-    def __init__(self, message, status=None):
+    def __init__(self, message, status=None, code=""):
         super().__init__(message)
         self.status = status
+        self.code = code
 
 
 def _request(url: str, data: bytes | None = None, headers: dict | None = None, timeout: int = 25) -> dict:
@@ -72,7 +73,10 @@ def _request(url: str, data: bytes | None = None, headers: dict | None = None, t
             payload = json.loads(body)
         except Exception:
             payload = {"error": f"HTTP {exc.code}", "raw": body[:400]}
-        raise AuthError(payload.get("error_description") or payload.get("error") or f"HTTP {exc.code}", status=exc.code) from exc
+        if not isinstance(payload, dict):
+            payload = {}
+        message = payload.get("error_description") or payload.get("error") or f"HTTP {exc.code}"
+        raise AuthError(message, status=exc.code, code=payload.get("error", "")) from exc
     except Exception as exc:
         raise AuthError(f"网络请求失败：{exc}") from exc
     try:

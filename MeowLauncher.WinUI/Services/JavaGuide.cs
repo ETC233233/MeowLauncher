@@ -1,6 +1,7 @@
 using MeowLauncher.WinUI.Models;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Automation;
 using Windows.Storage.Pickers;
 
 namespace MeowLauncher.WinUI.Services;
@@ -148,17 +149,10 @@ public static class JavaGuide
                     var console = Path.Combine(folder, "java.exe");
                     if (File.Exists(console)) path = console;
                 }
-                var registered = main.Preferences.JavaRuntimePaths ??= new();
-                if (!registered.Contains(path, StringComparer.OrdinalIgnoreCase))
+                if (!RegisterRuntime(path))
                 {
-                    registered.Add(path);
-                    AppPreferencesStore.Save(main.Preferences);
-                    if (AppPreferencesStore.Load().JavaRuntimePaths?.Contains(path, StringComparer.OrdinalIgnoreCase) != true)
-                    {
-                        registered.Remove(path);
-                        status.Text = "无法保存 Java，请重试。";
-                        return;
-                    }
+                    status.Text = "无法保存 Java，请重试。";
+                    return;
                 }
                 await RefreshAsync();
             }
@@ -173,83 +167,105 @@ public static class JavaGuide
             finally { SetBusy(false); }
         };
 
-        var dialog = new ContentDialog { Title = "Java 管理", Content = body, CloseButtonText = "关闭", XamlRoot = root };
-        SetBusy(true);
+        var version = new ComboBox { Header = "下载运行时的版本", ItemsSource = new[] { 8, 16, 17, 21, 25 }, SelectedItem = 17 };
+        AutomationProperties.SetAutomationId(version, "JavaManageDownloadVersion");
+        body.Children.Add(version);
+        var dialog = new ContentDialog { Title = "Java 管理", Content = body,
+            SecondaryButtonText = "下载所选 Java…", CloseButtonText = "关闭", XamlRoot = root };
+        AutomationProperties.SetAutomationId(dialog, "JavaManageDialog");
         dialog.Opened += async (_, _) =>
         {
+            SetBusy(true);
             try { await RefreshAsync(); }
             catch (Exception ex) { status.Text = Diagnostics.FriendlyMessage(ex); }
             finally { SetBusy(false); }
         };
-        await dialog.ShowAsync();
+        while (await dialog.ShowAsync() == ContentDialogResult.Secondary)
+            if (version.SelectedItem is int major) await OfferInstallAsync(major);
     }
 
-    public static async Task<bool> OfferInstallAsync(int major)
+    private static bool RegisterRuntime(string path)
     {
-        var root = App.MainWindow?.Content?.XamlRoot;
-        if (root is null || major <= 0) return false;
+        if (App.MainWindow is not { } main) return false;
+        return JavaInstallContinuation.Register(path, main.Preferences.JavaRuntimePaths ??= new(),
+            () => AppPreferencesStore.Save(main.Preferences),
+            p => AppPreferencesStore.Load().JavaRuntimePaths?.Contains(p, StringComparer.OrdinalIgnoreCase) == true);
+    }
 
-        var detail = new StackPanel { Spacing = 8, MinWidth = 360 };
-        detail.Children.Add(new TextBlock
+    public static async Task<string?> OfferInstallAsync(int major)
+    {
+        if (App.MainWindow is not { } main || main.Content?.XamlRoot is not { } root || major <= 0) return null;
+        BackendClient.JavaPlan plan;
+        try { plan = await App.Backend.GetJavaInstallPlanAsync(major); }
+        catch (Exception ex)
         {
-            Text = $"这个版本需要 Java {major}，电脑上没有找到。",
-            TextWrapping = TextWrapping.Wrap,
-        });
-        detail.Children.Add(new TextBlock
-        {
-            Text = $"可以让启动器下载一份（Azul Zulu，约 40~60 MB），装到系统默认位置 {System.Environment.GetFolderPath(System.Environment.SpecialFolder.ProgramFiles)}\\Zulu\\zulu-{major}，会弹一次管理员确认。下载完会自动继续启动。",
-            Opacity = 0.68,
-            TextWrapping = TextWrapping.Wrap,
-        });
-        var ask = new ContentDialog
-        {
-            Title = $"需要 Java {major}",
-            Content = detail,
-            PrimaryButtonText = "下载并启动",
-            CloseButtonText = "取消",
-            DefaultButton = ContentDialogButton.Primary,
-            XamlRoot = root,
-        };
-        if (await ask.ShowAsync() != ContentDialogResult.Primary) return false;
+            await new ContentDialog { Title = "无法选择 Java 安装位置", Content = Diagnostics.FriendlyMessage(ex),
+                CloseButtonText = "关闭", XamlRoot = root }.ShowAsync();
+            return null;
+        }
 
-        var bar = new ProgressBar { IsIndeterminate = true, Height = 4 };
-        var label = new TextBlock { Text = "正在准备下载…", TextWrapping = TextWrapping.Wrap };
-        var body = new StackPanel { Spacing = 14, MinWidth = 360 };
-        body.Children.Add(label);
-        body.Children.Add(bar);
-        var progressDialog = new ContentDialog { Title = $"正在下载 Java {major}", Content = body, XamlRoot = root };
-        var showTask = progressDialog.ShowAsync();
-
-        var progress = new Progress<string>(stage =>
+        var system = new RadioButton { Content = "系统默认目录（需要管理员权限）", GroupName = "JavaDestination", IsChecked = true };
+        var custom = new RadioButton { Content = "自定义目录（可写目录无需管理员权限）", GroupName = "JavaDestination" };
+        var error = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var details = new StackPanel { Spacing = 8, MinWidth = 340, MaxWidth = 460 };
+        details.Children.Add(system);
+        details.Children.Add(new TextBlock { Text = plan.System, TextWrapping = TextWrapping.Wrap, Opacity = 0.72 });
+        details.Children.Add(custom);
+        details.Children.Add(new TextBlock { Text = $"在所选文件夹下创建 {Path.GetFileName(plan.System)}，不会覆盖已有目录。",
+            TextWrapping = TextWrapping.Wrap, Opacity = 0.72 });
+        details.Children.Add(error);
+        var ask = new ContentDialog { Title = $"安装 Java {major} · {plan.Label}", Content = details,
+            PrimaryButtonText = "安装到系统目录", CloseButtonText = "取消", XamlRoot = root };
+        system.Checked += (_, _) => ask.PrimaryButtonText = "安装到系统目录";
+        custom.Checked += (_, _) => ask.PrimaryButtonText = "选择文件夹…";
+        AutomationProperties.SetAutomationId(ask, "JavaInstallDestinationDialog");
+        AutomationProperties.SetAutomationId(system, "JavaInstallSystemDestination");
+        AutomationProperties.SetAutomationId(custom, "JavaInstallCustomDestination");
+        AutomationProperties.SetAutomationId(error, "JavaInstallResultMessage");
+        while (await ask.ShowAsync() == ContentDialogResult.Primary)
         {
-            var text = stage ?? "";
-            label.Text = text;
-            var dot = text.IndexOf('%');
-            if (dot > 0)
+            var isCustom = custom.IsChecked == true;
+            var directory = "";
+            if (isCustom)
             {
-                var start = text.LastIndexOf(' ', dot) + 1;
-                var s = text.LastIndexOf('·', dot);
-                if (s >= 0) start = s + 1;
-                if (int.TryParse(text.AsSpan(start, dot - start).Trim(), out var pct))
+                try
                 {
-                    bar.IsIndeterminate = false;
-                    bar.Value = pct;
+                    var picker = new FolderPicker();
+                    picker.FileTypeFilter.Add("*");
+                    WinRT.Interop.InitializeWithWindow.Initialize(picker, main.WindowHandle);
+                    var folder = await picker.PickSingleFolderAsync();
+                    if (folder is null) continue;
+                    directory = folder.Path;
                 }
+                catch (Exception ex) { error.Text = Diagnostics.FriendlyMessage(ex); continue; }
             }
-        });
-
-        var (ok, message) = await App.Backend.InstallJavaAsync(major, progress);
-        progressDialog.Hide();
-        try { await showTask; } catch { }
-        if (ok) return true;
-
-        await new ContentDialog
-        {
-            Title = "Java 下载失败",
-            Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, MinWidth = 360 },
-            CloseButtonText = "知道了",
-            XamlRoot = root,
-        }.ShowAsync();
-        return false;
+            var label = new TextBlock { Text = "正在准备安装…", TextWrapping = TextWrapping.Wrap };
+            var body = new StackPanel { Spacing = 12, MinWidth = 340, MaxWidth = 460 };
+            body.Children.Add(new TextBlock { Text = isCustom ? Path.Combine(directory, Path.GetFileName(plan.System)) : plan.System,
+                TextWrapping = TextWrapping.Wrap });
+            body.Children.Add(label);
+            body.Children.Add(new ProgressBar { IsIndeterminate = true });
+            var busy = new ContentDialog { Title = $"正在安装 Java {major}", Content = body, XamlRoot = root };
+            AutomationProperties.SetAutomationId(busy, "JavaInstallProgressDialog");
+            var shown = busy.ShowAsync();
+            try
+            {
+                var result = await App.Backend.InstallJavaAsync(major, plan, isCustom ? "custom" : "system", directory,
+                    new Progress<string>(stage => label.Text = stage));
+                if (result.Ok && result.Path is { Length: > 0 } path)
+                {
+                    if (RegisterRuntime(path)) return path;
+                    error.Text = $"Java 已安装在 {path}，但未能保存到运行时列表。请重试或在 Java 管理中手动添加。";
+                }
+                else error.Text = result.Message;
+            }
+            catch (Exception ex) { error.Text = Diagnostics.FriendlyMessage(ex); }
+            finally
+            {
+                busy.Hide();
+                await shown;
+            }
+        }
+        return null;
     }
 }

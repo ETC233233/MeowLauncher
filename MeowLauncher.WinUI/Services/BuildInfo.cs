@@ -8,6 +8,10 @@ public static partial class BuildInfo
 {
     public static Services.MeowVersion Current { get; } = Build();
 
+    /// <summary>Meow Doctor is still under development; public 1.0 builds must not expose its UI.</summary>
+    public static bool DoctorPreviewEnabled => Current.IsReview
+        && string.Equals(Channel, "review", StringComparison.OrdinalIgnoreCase);
+
     private static Services.MeowVersion Build()
     {
         var channel = Channel.ToLowerInvariant() switch

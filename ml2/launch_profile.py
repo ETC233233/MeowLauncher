@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 from typing import Callable
 
+from ml2.instance_paths import root_key, same_root, valid_id
+
 
 @dataclass(frozen=True)
 class LaunchProfile:
@@ -17,7 +19,38 @@ class LaunchProfile:
 
 
 def instance_key(root: Path, version_id: str) -> str:
-    return os.path.normcase(os.path.abspath(root)) + "|" + version_id
+    return _root_key(root) + "|" + os.path.normcase(version_id)
+
+
+def normalize_instance_table(table: dict, default_root: Path, *, timestamps: bool = False) -> dict:
+    """Migrate old absolute path/name-only keys to physical root identities.
+
+    A direct canonical record wins conflicting legacy settings. Preserve any
+    non-conflicting fields; for times retain the newer actual timestamp.
+    """
+    rows = []
+    for key, value in table.items():
+        raw_root, sep, vid = key.rpartition("|")
+        if sep and raw_root and valid_id(vid):
+            canonical = instance_key(Path(raw_root), vid)
+            priority = 2 if canonical == key else 1
+        elif valid_id(key):
+            canonical = instance_key(default_root, key)
+            priority = 0
+        else:
+            canonical, priority = key, 2
+        rows.append((priority, canonical, value))
+    result = {}
+    for _, canonical, value in sorted(rows, key=lambda row: row[0]):
+        if canonical in result and timestamps:
+            try:
+                value = max(result[canonical], value, key=lambda item: float(item or 0))
+            except (ValueError, TypeError):
+                pass
+        elif isinstance(value, dict) and isinstance(result.get(canonical), dict):
+            value = {**result[canonical], **value}
+        result[canonical] = value
+    return result
 
 
 def instance_record(settings: dict, version_id: str, root: Path | None = None) -> dict:
@@ -28,6 +61,9 @@ def instance_record(settings: dict, version_id: str, root: Path | None = None) -
         record = instances.get(instance_key(root, version_id))
         if isinstance(record, dict):
             return dict(record)
+        owner = settings.get("mcDir") or settings.get("gameDir")
+        if not owner or not same_root(root, owner):
+            return {}
     record = instances.get(version_id)
     return dict(record) if isinstance(record, dict) else {}
 
@@ -41,7 +77,10 @@ def _memory_mb(value, default: int = 4096) -> int:
 
 
 def _root_key(root: Path) -> str:
-    return os.path.normcase(os.path.abspath(root))
+    try:
+        return root_key(root)
+    except (OSError, ValueError, RuntimeError):
+        return os.path.normcase(os.path.abspath(root))
 
 
 def save_instance_java(record: dict, root: Path, java_path: str) -> None:
@@ -54,8 +93,12 @@ def save_instance_java(record: dict, root: Path, java_path: str) -> None:
 def instance_java(record: dict, root: Path) -> str:
     choices = record.get("javaByRoot")
     key = _root_key(root)
-    if isinstance(choices, dict) and key in choices:
-        return str(choices[key] or "").strip()
+    if isinstance(choices, dict):
+        if key in choices:
+            return str(choices[key] or "").strip()
+        for old_root, choice in choices.items():
+            if same_root(old_root, root):
+                return str(choice or "").strip()
     return str(record.get("javaPath") or "").strip()
 
 

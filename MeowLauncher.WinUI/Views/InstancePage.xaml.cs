@@ -24,24 +24,30 @@ public sealed partial class InstancePage : Page, IPageSearchFilter
     public InstancePage()
     {
         InitializeComponent();
+        DoctorButton.Visibility = BuildInfo.DoctorPreviewEnabled ? Visibility.Visible : Visibility.Collapsed;
         InnerFrame.Navigated += (_, _) =>
         {
             if (InnerFrame.Content is AssetsPage assets)
                 AttachAssets(assets);
         };
 
-        Switcher.Switched += switched =>
+        void RefreshContents()
         {
+            if (!IsLoaded) return;
             var content = InnerFrame.Content?.GetType();
             if (content is not null)
             {
+                if (content == typeof(AssetsPage)) _pendingKind = _tab;
                 InnerFrame.Navigate(content, new TabNav(), MeowLauncher.WinUI.Controls.Motion.PageRefresh());
             }
-            _ = RefreshAssetCountsAsync();   // 不阻塞切页，显式丢弃返回值
-        };
+            _ = RefreshAssetCountsAsync();
+        }
+        void RefreshSelected(MeowLauncher.WinUI.Models.VersionInfo selected) => DispatcherQueue.TryEnqueue(RefreshContents);
+        Unloaded += (_, _) => { ++_countRequest; InstanceSelection.Changed -= RefreshSelected; };
         Loaded += (_, _) =>
         {
-            if (_ready) return;
+            InstanceSelection.Changed += RefreshSelected;
+            if (_ready) { RefreshContents(); return; }
             _ready = true;
             UpdateTabVisuals();
             Show(_tab);
@@ -132,18 +138,20 @@ public sealed partial class InstancePage : Page, IPageSearchFilter
     private async Task RefreshAssetCountsAsync()
     {
         var request = ++_countRequest;
+        DoctorButton.IsEnabled = false;
+        ApplyAssetCounts(new AssetsCounts(0, 0, 0, 0));
         try
         {
             var snapshot = App.MainWindow?.Snapshot ?? await App.Backend.GetSnapshotAsync();
-            var vid = snapshot?.Current?.Id ?? snapshot?.Selected ?? "";
-            if (string.IsNullOrWhiteSpace(vid)) return;
-            var result = await App.Backend.GetPacksAsync(vid);
-            if (request != _countRequest || result is not { Ok: true }) return;
-            var gameDir = snapshot?.GameDir ?? "";
-            var savesDir = !string.IsNullOrWhiteSpace(result.SavesDir) ? result.SavesDir
-                : gameDir.Length > 0 ? Path.Combine(gameDir, "saves") : "";
-            var shotsDir = !string.IsNullOrWhiteSpace(result.ScreenshotsDir) ? result.ScreenshotsDir
-                : gameDir.Length > 0 ? Path.Combine(gameDir, "screenshots") : "";
+            if (request != _countRequest || snapshot is not { Ok: true, Current: { } current }
+                || string.IsNullOrWhiteSpace(current.Id)) return;
+            var root = string.IsNullOrWhiteSpace(current.Root) ? snapshot.GameDir : current.Root;
+            if (!Path.IsPathFullyQualified(root)) return;
+            DoctorButton.IsEnabled = BuildInfo.DoctorPreviewEnabled;
+            var result = await App.Backend.GetPacksAsync(current.Id, root);
+            if (request != _countRequest || result is not { Ok: true } || string.IsNullOrWhiteSpace(result.Dir)) return;
+            var savesDir = !string.IsNullOrWhiteSpace(result.SavesDir) ? result.SavesDir : Path.Combine(result.Dir, "saves");
+            var shotsDir = !string.IsNullOrWhiteSpace(result.ScreenshotsDir) ? result.ScreenshotsDir : Path.Combine(result.Dir, "screenshots");
             var packs = result.Packs.Count(x => x.Kind == "resourcepack");
             var shaders = result.Packs.Count(x => x.Kind == "shaderpack");
             var (worlds, shots) = await Task.Run(() => (CountDirs(savesDir), CountShots(shotsDir)));
@@ -152,7 +160,7 @@ public sealed partial class InstancePage : Page, IPageSearchFilter
         }
         catch
         {
-            // 数不出来就保持现状，资源页加载后会再给一次准确数字。
+            // 数不出来不沿用上个实例的数字，资源页加载后会再给一次准确数字。
         }
     }
 
@@ -174,6 +182,25 @@ public sealed partial class InstancePage : Page, IPageSearchFilter
         }
         catch { return 0; }
     }
+    private async void Doctor_Click(object sender, RoutedEventArgs e)
+    {
+        if (!BuildInfo.DoctorPreviewEnabled) return;
+        var current = App.MainWindow?.Snapshot?.Current;
+        if (current is null || string.IsNullOrWhiteSpace(current.Id))
+        {
+            TaskCenter.PostFeedback(InfoBarSeverity.Informational, "Meow Doctor", "请先选择要检查的实例。");
+            return;
+        }
+        var root = string.IsNullOrWhiteSpace(current.Root) ? App.MainWindow?.Snapshot?.GameDir : current.Root;
+        if (string.IsNullOrWhiteSpace(root))
+        {
+            TaskCenter.PostFeedback(InfoBarSeverity.Warning, "Meow Doctor", "找不到游戏目录，请重新选择实例。");
+            return;
+        }
+        var dialog = new Controls.DoctorDialog(current.Id, root) { XamlRoot = XamlRoot, RequestedTheme = ActualTheme };
+        await dialog.ShowAsync();
+    }
+
     private void AllInstances_Click(object sender, RoutedEventArgs e)
         => App.MainWindow?.Navigate("versions");
 
