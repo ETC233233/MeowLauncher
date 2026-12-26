@@ -422,7 +422,7 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <!-- 左栏：固定比例展示台。3D 预览走开源 skinview3d（WebView2），失败时只显示提示。 -->
+                <!-- 左栏：固定比例展示台。3D 预览走开源 skinview3d（WebView2），失败时显示明确标记的本地皮肤正面预览（2D）。 -->
                 <Border x:Name="SkinStage" Grid.Row="0" Grid.Column="0"
                         Width="340" Height="420" HorizontalAlignment="Left" VerticalAlignment="Top"
                         CornerRadius="{StaticResource CardCornerRadius}"

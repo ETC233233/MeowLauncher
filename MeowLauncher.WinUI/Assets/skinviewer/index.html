@@ -96,8 +96,13 @@
   }
 
   function applySpec(spec, done) {
+    function error(message) {
+      var obj = { type: "error", message: message };
+      if (spec && typeof spec.requestId === "number") obj.id = spec.requestId;
+      post(obj);
+    }
     if (!spec || !spec.skin) {
-      post({ type: "error", message: "没有可用的皮肤文件" });
+      error("没有可用的皮肤文件");
       return;
     }
     try {
@@ -129,10 +134,10 @@
         v.render();
         if (done) done();
       }).catch(function (err) {
-        post({ type: "error", message: "皮肤加载失败：" + (err && err.message ? err.message : err) });
+        error("皮肤加载失败：" + (err && err.message ? err.message : err));
       });
     } catch (e) {
-      post({ type: "error", message: "渲染器初始化失败：" + (e && e.message ? e.message : e) });
+      error("渲染器初始化失败：" + (e && e.message ? e.message : e));
     }
   }
 
@@ -144,10 +149,10 @@
   }
 
   // ---- 给 C# 的接口：可见舞台 / 离屏透明 PNG ----
-  window.setSkin = function (skinUrl, slim, capeUrl, yaw) {
-    var spec = { skin: skinUrl, slim: !!slim, cape: capeUrl || "", yaw: (typeof yaw === "number" ? yaw : 25) };
+  window.setSkin = function (skinUrl, slim, capeUrl, yaw, requestId) {
+    var spec = { skin: skinUrl, slim: !!slim, cape: capeUrl || "", yaw: (typeof yaw === "number" ? yaw : 25), requestId: requestId };
     pending = spec;
-    applySpec(spec, function () { post({ type: "skin-applied" }); });
+    applySpec(spec, function () { post({ type: "skin-applied", id: requestId }); });
   };
 
   window.setYaw = function (deg) { applyYaw(deg); };
@@ -175,6 +180,9 @@
     } catch (e) { /* ignore */ }
   };
 
+  canvas.addEventListener("webglcontextlost", function () {
+    post({ type: "error", message: "WebGL 渲染上下文已丢失" });
+  });
   window.addEventListener("wheel", function (e) { e.preventDefault(); }, { passive: false });
   window.addEventListener("contextmenu", function (e) { e.preventDefault(); });
   window.addEventListener("resize", function () { setTimeout(resize, 30); });

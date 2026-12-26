@@ -72,6 +72,15 @@ jobs:
         name: Check visibility Motion lifecycle
         run: dotnet run --project tools/visibility-motion-test
       - if: ${{ !cancelled() }}
+        name: Check Home widget layout
+        run: dotnet run --project tools/home-widget-layout-test
+      - if: ${{ !cancelled() }}
+        name: Check native 2D skin pixel composition
+        run: dotnet run --project tools/skin-front-test
+      - if: ${{ !cancelled() }}
+        name: Check actual skin bridge message contract
+        run: node tools/test_skin_bridge.js
+      - if: ${{ !cancelled() }}
         name: Check portable updates
         run: dotnet run --project tools/update-test
 

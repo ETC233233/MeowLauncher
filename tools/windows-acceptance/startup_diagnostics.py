@@ -142,6 +142,14 @@ def snapshot(proc, launched_at, exe, host_log):
     try:
         data=trace.read_text(encoding="utf8",errors="replace")[-50000:] if trace.exists() else ""
         info["bootstrap_markers"]=re.findall(r"App bootstrap: (constructor entered|InitializeComponent complete|OnLaunched entered|MainWindow constructed|window activated)",data)[-8:]
+        if trace.exists():
+            # Only safe startup/renderer messages from the disposable app;
+            # never include raw logs, image data or an arbitrary path.
+            renderer=[safe_startup_message(line.split("[SkinViewer3D]",1)[1])
+                      for line in trace.read_text(encoding="utf8",errors="replace")[-524288:].splitlines()
+                      if "[SkinViewer3D]" in line]
+            if renderer:
+                info["skin_viewer_diagnostics"]=renderer[-20:]
         c=crash.read_text(encoding="utf8",errors="replace")[-50000:] if crash.exists() else ""
         info["managed_exception_types"]=sorted(set(re.findall(r"\b(?:System|Microsoft|WinRT)(?:\.\w+)+Exception\b",c)))[:8]
         info["managed_frames"]=sorted(set(re.findall(r"\bMeowLauncher\.WinUI\.[\w.]+(?=\()",c)))[:12]

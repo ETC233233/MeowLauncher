@@ -126,6 +126,7 @@ class Desktop:
         self.root.set_focus()
         self.foreground()
         self.previous = None
+        self.home_original_rect=None
 
     def app_surface(self,h):
         if not h: return False
@@ -200,6 +201,40 @@ class Desktop:
         from pywinauto import mouse
         mouse.click(coords=pos)
         time.sleep(.38)
+
+    def resize_home(self):
+        import win32api as wa
+        self.foreground()
+        l,t,r,b=self.wg.GetWindowRect(self.h)
+        old=(l,t,r,b)
+        before=self.wg.GetClientRect(self.h)
+        work=wa.GetMonitorInfo(wa.MonitorFromWindow(self.h,2))["Work"]
+        wl,wt,wr,wb=work
+        width=min(r-l+160,wr-wl-16)
+        height=min(b-t+100,wb-wt-16)
+        if width<r-l+32 and height<b-t+32:
+            raise PrerequisiteAbsent("Hosted work area has no room for an observable larger window")
+        x=max(wl,min(l,wr-width))
+        y=max(wt,min(t,wb-height))
+        self.home_original_rect=old
+        # Actual HWND resize invokes the production window/layout events;
+        # only this disposable test app's own window may be resized.
+        self.wg.SetWindowPos(self.h,0,x,y,width,height,0x14)
+        time.sleep(1.2)
+        after=self.wg.GetClientRect(self.h)
+        if after==before:
+            self.restore_home()
+            raise Blocked("Native HWND resize did not change the app client size")
+        return {"before_client":[before[2]-before[0],before[3]-before[1]],
+                "after_client":[after[2]-after[0],after[3]-after[1]]}
+
+    def restore_home(self):
+        if self.home_original_rect is None: return
+        self.foreground()
+        l,t,r,b=self.home_original_rect
+        self.wg.SetWindowPos(self.h,0,l,t,r-l,b-t,0x14)
+        self.home_original_rect=None
+        time.sleep(.8)
 
     def click(self, query):
         self.foreground()
@@ -382,6 +417,14 @@ def main():
                   network="public-catalog read-only" if os.getenv("CANDIDATE_PUBLIC_CATALOG")=="1" else "offline",
                   profile="fresh; no signed-in accounts or installed game; later clearly-labelled local fixtures",
                   inventory={key:dict(phases=phases, not_covered=gap) for key,(phases,gap) in scope.items()},
+                  release_blockers={
+                      "premium_microsoft_oauth_and_social":{"status":"not-run","reason":"No authorized premium test credentials, friends or real social account."},
+                      "minecraft_install_and_real_launch":{"status":"not-run","reason":"No licensed game/runtime fixture or actual gameplay; local fixture is metadata-only."},
+                      "valid_world_and_gameplay_screenshot":{"status":"not-run","reason":"Local disposable world/preview fixtures are not gameplay data."},
+                      "signed_online_component_and_room":{"status":"not-run","reason":"No authorized online identity pair, signed service config or room endpoint fixture."},
+                      "production_installer_and_installed_upgrade":{"status":"not-run","reason":"Private installer/signing recipe and installed production baseline unavailable; portable rehearsal is separate."},
+                      "client_OS_gpu_and_accessibility_matrix":{"status":"not-run","reason":"Hosted Windows Server images not equivalent to every Windows 10/11 client/GPU/DPI/accessibility environment."}},
+
                   capture="Windows Graphics Capture(HWND) or PrintWindow(client only); visible UI Automation + foreground mouse input", routes=rows)
     proc = None
     launched_at = None
@@ -436,6 +479,8 @@ def main():
                 for click in clicks:
                     if click=="FIXTURE":
                         report["local_fixture"]=seed(exe)
+                    elif click=="RESIZE_HOME":
+                        row_["native_resize"]=ui.resize_home()
                     else:
                         if click=="FIRST_LIST:ResultsList":
                             ui.online_terminal()
@@ -450,6 +495,14 @@ def main():
                         ui.click(click)
                 if slug=="home":
                     wait_onboarding()
+                if slug=="account-offline-skin":
+                    preview=ui.find("3D 预览已就绪|3D 预览暂不可用 · 当前为皮肤正面预览（2D）|本地皮肤正面预览（2D）|暂无可用的本地皮肤|3D 预览暂不可用 · 无可用的本地皮肤|3D 预览加载失败",35)
+                    label=preview.element_info.name
+                    row_["skin_preview_mode"]=("static-2D-fallback" if "2D" in label else
+                                               "error" if any(x in label for x in ("失败","暂无可用","无可用")) else "interactive-3D")
+                    if row_["skin_preview_mode"]=="static-2D-fallback":
+                        ui.marker("本地皮肤正面预览（2D）&&3D 预览暂不可用 · 当前为皮肤正面预览（2D）")
+                        row_["limitation"]="Native 2D fallback is present; interactive WebGL/3D not verified."
                 if slug=="get-online" and report["network"]!="offline":
                     # Normal visible source control; use the public official
                     # provider rather than assuming the default mirror responds.
@@ -458,12 +511,17 @@ def main():
                 if slug=="get-online" or (slug.startswith("online-") and slug not in {"online-project-detail","online-source-menu"}):
                     ui.online_terminal()
                 ui.marker(marker,45 if phase.startswith(("oobe","download","online")) else 25)
-                time.sleep(2.0 if slug in {"home-widgets","home-edit","get-download"} else .8)
+                time.sleep(2.0 if slug in {"home-widgets","home-edit","get-download","task-island"} else .8)
                 ui.marker(marker)
                 popup={"account-menu":"添加离线账户","online-source-menu":"官方"}.get(slug)
                 row_.update(ui.capture(a.out / (slug + ".png"),popup), marker=marker, status="captured")
-                if after:
+                if after=="RESTORE_HOME":
+                    ui.restore_home()
+                elif after:
                     ui.click(after)
+                if row_.get("skin_preview_mode")=="error":
+                    raise Blocked("Skin page reached, but renderer reports 3D preview load failure")
+
             except PrerequisiteAbsent as e:
                 row_.update(status="prerequisite-absent",reason=str(e))
             except Exception as e:
@@ -475,6 +533,10 @@ def main():
                 if phase == "oobe":
                     raise Blocked("Cannot continue past genuine onboarding: " + slug) from e
             finally:
+                if slug=="home-widget-resize" and ui.home_original_rect is not None:
+                    try: ui.restore_home()
+                    except Exception as e:
+                        row_.update(status="failed",reason="App window resize restoration failed: "+type(e).__name__)
                 write_report(a.out, report)
         if any(r["status"] not in {"captured","prerequisite-absent"} for r in rows):
             raise Blocked("Some UI routes failed; inspect route status, not just the image count")

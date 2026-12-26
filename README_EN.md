@@ -48,6 +48,8 @@ Get a preview build from [GitHub Releases](https://github.com/ETC233233/MeowLaun
 | `MeowLauncher-Setup-…-Beta.exe` | Run the installer and follow its instructions. |
 | `MeowLauncher-…-win-x64-portable.zip` | Extract the entire archive to a writable folder, then run `MeowLauncher.WinUI.exe`. |
 
+> **First upgrade from an older portable Beta:** Older update helpers do not recognize the new compiled WinUI resources (XBF) and stop before replacing files. Download the complete new portable package from Releases and extract it into a separate folder; do not overwrite or delete the old installation. First back up your existing game directories (including any `.minecraft` folder inside the old launcher, worlds and instance data) and the settings in `%APPDATA%\MeowLauncher`. In the new launcher, confirm or add the original game directories in game-directory management. Check that your instances and worlds appear correctly before retiring the old launcher files.
+
 ### System requirements
 
 - Windows 10 version 1809 (build 17763) or newer, or Windows 11; x64.

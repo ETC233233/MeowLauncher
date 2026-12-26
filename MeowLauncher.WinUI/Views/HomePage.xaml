@@ -291,7 +291,7 @@
                 <TextBlock x:Name="PageDateText" FontSize="12"
                            Foreground="{ThemeResource AppText3Brush}" VerticalAlignment="Center"/>
                 <TextBlock x:Name="EditHint" Text="拖拽卡片调整位置 · 右键改尺寸或隐藏"
-                           FontSize="11.5" Foreground="{ThemeResource AppAccentTextBrush}"
+                           FontSize="11.5" Foreground="{ThemeResource AppText3Brush}"
                            VerticalAlignment="Center" Visibility="Collapsed"/>
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
@@ -976,7 +976,7 @@
                                 </Grid.RowDefinitions>
                                 <TextBlock Text="最近启动" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TintRecentBrush}"/>
                                 <StackPanel x:Name="RecentList" Grid.Row="1" VerticalAlignment="Center"/>
-                                <TextBlock x:Name="RecentEmpty" Text="还没有启动记录" FontSize="11.5"
+                                <TextBlock x:Name="RecentEmpty" Grid.Row="1" Text="还没有启动记录" FontSize="11.5"
                                            Foreground="{ThemeResource AppText3Brush}"
                                            VerticalAlignment="Center" Visibility="Collapsed"/>
                             </Grid>

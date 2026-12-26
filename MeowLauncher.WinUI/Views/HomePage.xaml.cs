@@ -34,7 +34,6 @@ public sealed partial class HomePage : Page
     private const double BoardMaxWidth = 960;
     private const double BoardPageMargin = 24;
     private const double BoardSquareThreshold = 940;
-    private const double BoardNarrowRowHeight = 165;
     private int _instanceTierW = 2;
     private int _instanceTierH = 2;
 
@@ -180,6 +179,7 @@ public sealed partial class HomePage : Page
             ApplyContinueResponsive();
             PushSafeArea();
         });
+        ScreenHost.SizeChanged += (_, _) => DispatcherQueue.TryEnqueue(ApplyBoardViewportSize);
         ContinueScreen.RenderTransform = _continueShift;
         BoardScreen.RenderTransform = _boardShift;
         ScreenHost.PointerPressed += ScreenHost_PointerPressed;
@@ -1443,6 +1443,16 @@ public sealed partial class HomePage : Page
 
     private void ContinueScreen_SizeChanged(object sender, SizeChangedEventArgs e) => ApplyContinueResponsive();
 
+    private void ApplyBoardViewportSize()
+    {
+        // Footer visibility changes during layout editing can change the viewport
+        // without changing the Page's outer size.
+        if (!IsLoaded) return;
+        ApplyResponsiveColumns();
+        if (ScreenHost.Clip is RectangleGeometry clip)
+            clip.Rect = new Rect(0, 0, ScreenHost.ActualWidth, Math.Max(1, ScreenHost.ActualHeight));
+    }
+
     /// <summary>
     /// B 组件板几何：宽档限宽 960、4 列 228 方块；窄档内容区不足 940 时保持 4 列，
     /// 列宽自然收窄、行高固定 165，绝不降成 3 列。
@@ -1463,13 +1473,9 @@ public sealed partial class HomePage : Page
         ContinueStack.HorizontalAlignment = HorizontalAlignment.Center;
         BoardFooter.Width = gridWidth;
         BoardFooter.HorizontalAlignment = HorizontalAlignment.Center;
-        // 方形优先：用整页高度扣掉页头/页脚/行距，给 3 行留出空间；矮窗才收到 165。
-        var footerHeight = BoardFooter.ActualHeight > 0 ? BoardFooter.ActualHeight : 40;
-        var availableHeight = ActualHeight - 12 - 44 - 16 - footerHeight;
-        var fitByHeight = availableHeight > 0
-            ? (availableHeight - CellSpacing * (MaxRows - 1)) / MaxRows
-            : square;
-        var rowHeight = Math.Min(square, Math.Max(BoardNarrowRowHeight, fitByHeight));
+        // The body already excludes page padding, header and footer. Using
+        // the page's outer height estimate clips the third row in short windows.
+        var rowHeight = HomeWidgetLayout.BoardRowHeight(square, ScreenHost.ActualHeight, CellSpacing, MaxRows);
         if (!force && Math.Abs(gridWidth - _boardWidth) < 0.5 && Math.Abs(rowHeight - _boardRowHeight) < 0.5) return;
         _boardWidth = gridWidth;
         _boardRowHeight = rowHeight;
@@ -1539,9 +1545,6 @@ public sealed partial class HomePage : Page
             case "instance":
                 _instanceTierW = w;
                 _instanceTierH = h;
-                ShowTier(InstanceTier1, w == 1 && h == 1);
-                ShowTier(InstanceTier2, w == 2 && h == 1);
-                ShowTier(InstanceTier4, w == 2 && h == 2);
                 ApplyInstanceEmptyTier();
                 ApplyInstanceCta();
                 break;
@@ -1971,6 +1974,7 @@ public sealed partial class HomePage : Page
     {
         _editMode = !_editMode;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(LayoutButton, _editMode ? "已选中" : "");
+        AutomationProperties.SetName(LayoutButton, _editMode ? "完成布局编辑" : "切换布局编辑");
         LayoutButtonText.Text = _editMode ? "完成" : "编辑";
         LayoutIcon.Glyph = _editMode ? "\uE73E" : "\uE70F";
         ApplyLayoutButtonChrome(ActualWidth >= 820);
@@ -2283,7 +2287,6 @@ public sealed partial class HomePage : Page
 
         // 没有可启动实例时，真实卡整块换成空态：虚化封面 + 两个动作，不置灰、不假装能启动。
         var empty = !canLaunch;
-        InstanceEmpty.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
         if (empty)
         {
             InstanceEmptyCover.Source = cover;
@@ -2305,9 +2308,16 @@ public sealed partial class HomePage : Page
     private void ApplyInstanceEmptyTier()
     {
         var empty = _snapshot is not null && _snapshot.Current is null;
-        ShowTier(InstanceEmpty1, empty && _instanceTierW == 1 && _instanceTierH == 1);
-        ShowTier(InstanceEmpty2, empty && _instanceTierW == 2 && _instanceTierH == 1);
-        ShowTier(InstanceEmpty4, empty && _instanceTierW == 2 && _instanceTierH == 2);
+        var panel = HomeWidgetLayout.InstancePanelFor(_instanceTierW, _instanceTierH, empty);
+        // Occupied tiers and empty tiers share the same visual cell. Collapse
+        // the other family rather than painting translucent empty content on it.
+        ShowTier(InstanceTier1, panel == InstancePanel.One);
+        ShowTier(InstanceTier2, panel == InstancePanel.Two);
+        ShowTier(InstanceTier4, panel == InstancePanel.Four);
+        ShowTier(InstanceEmpty, panel is InstancePanel.EmptyOne or InstancePanel.EmptyTwo or InstancePanel.EmptyFour);
+        ShowTier(InstanceEmpty1, panel == InstancePanel.EmptyOne);
+        ShowTier(InstanceEmpty2, panel == InstancePanel.EmptyTwo);
+        ShowTier(InstanceEmpty4, panel == InstancePanel.EmptyFour);
     }
 
     // 当前实例自己的截图：同一实例 30 秒内复用结果，避免每次快照刷新都起一次后台进程。
@@ -2609,6 +2619,7 @@ public sealed partial class HomePage : Page
         RecentOneName.Text = first?.Id ?? "还没有启动记录";
         RecentOneAgo.Text = first?.AgoText ?? "";
 
+        RecentList.Visibility = recent.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         RecentEmpty.Visibility = recent.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
         foreach (var version in recent)

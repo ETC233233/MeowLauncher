@@ -50,6 +50,8 @@ MeowLauncher 是一款面向 Windows 的开源 Minecraft: Java Edition 启动器
 | 安装版 `MeowLauncher-Setup-…-Beta.exe` | 运行安装程序，按照提示完成安装。 |
 | 便携版 `MeowLauncher-…-win-x64-portable.zip` | 完整解压至有写入权限的目录，再运行 `MeowLauncher.WinUI.exe`。 |
 
+> **旧 Beta 便携版首次升级：** 较早版本的更新助手不识别新版 WinUI 界面资源（XBF），原地更新会在替换文件前停止。请从发行页下载完整的新便携包，解压到新的文件夹，不要覆盖或删除旧版本。先备份原游戏目录（包括旧启动器文件夹内可能存在的 `.minecraft`、存档及实例数据）和 `%APPDATA%\MeowLauncher` 中的设置；打开新版后，在游戏目录管理中确认或添加原目录。确认实例和存档都正常显示后，再考虑处理旧启动器文件。
+
 ### 系统要求
 
 - Windows 10 1809（Build 17763）及以上，或 Windows 11；x64 架构。
